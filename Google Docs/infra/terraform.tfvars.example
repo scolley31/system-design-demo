@@ -1,0 +1,48 @@
+# 複製成 terraform.tfvars 後依需求調整。
+project = "gdocs"
+region  = "ap-northeast-1"
+azs     = ["ap-northeast-1a", "ap-northeast-1c"]
+
+# 成本控制（demo 預設）
+single_nat_gateway = true
+ec2_instance_type  = "t4g.small"
+etcd_instance_type = "t4g.micro"
+etcd_node_count    = 1 # demo SPOF；目前只允許 1（production 3 台跨 AZ，見 README）
+
+# Cassandra（自架 EC2，cassandra:4.1）：1 = demo 單點；3 = RF 3 + LOCAL_QUORUM（避免 2）
+cassandra_instance_type  = "t4g.large"
+cassandra_node_count     = 1
+cassandra_volume_size_gb = 50
+cassandra_max_heap       = "2G"
+cassandra_heap_newsize   = "400M"
+
+# Redpanda（自架 EC2，Kafka API）：目前只允許 1
+redpanda_instance_type  = "t4g.medium"
+redpanda_node_count     = 1
+redpanda_volume_size_gb = 30
+kafka_topic             = "doc-ops"
+kafka_partitions        = 6
+
+# 四組 ASG（同一映像，靠 ROLE env 區分角色；gc 固定 1 台）
+gateway_asg_desired_capacity = 2
+doc_asg_desired_capacity     = 2
+viewer_asg_desired_capacity  = 1
+
+# App 設定（app/config.py）
+lease_ttl_s    = 5
+snapshot_every = 50
+retain_ops     = 200
+gc_interval_s  = 30
+allow_debug    = false # true → 開 /api/debug/kill、/api/debug/gc（demo failover 用，對外環境別開）
+auth_enabled   = false # true → /ws 必須帶 ?token=<Cognito id token>
+
+# WAF per-IP（每 5 分鐘）；前端每個分頁 5 分鐘約輪詢 250 次
+waf_rate_limit_api    = 1000
+waf_rate_limit_global = 3000
+
+alert_email = "you@example.com"
+github_repo = "scolley31/system-design-demo"
+
+# 同帳號已有 GitHub OIDC provider（例如先 apply 過 Messenger）→ 設 false 並給 ARN
+create_oidc_provider       = true
+existing_oidc_provider_arn = ""

@@ -1,0 +1,48 @@
+#!/bin/bash
+set -euxo pipefail
+
+dnf install -y docker
+systemctl enable --now docker
+
+# ---------- 資料盤：等 EBS attach（Nitro 上是 NVMe，用 volume id 找裝置）→ 第一次格式化 → 掛載 ----------
+VOL_ID="${volume_id}"
+DEV="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_$${VOL_ID//-/}"
+for i in $(seq 1 120); do
+  [ -e "$DEV" ] && break
+  sleep 5
+done
+[ -e "$DEV" ] || { echo "data volume $VOL_ID not attached"; exit 1; }
+
+if ! blkid "$DEV" >/dev/null 2>&1; then
+  mkfs.xfs "$DEV"      # 只有第一次（空盤）才格式化；換機重掛時保留既有資料
+fi
+mkdir -p /var/lib/cassandra
+UUID="$(blkid -s UUID -o value "$DEV")"
+grep -q "$UUID" /etc/fstab || echo "UUID=$UUID /var/lib/cassandra xfs defaults,nofail,noatime 0 2" >> /etc/fstab
+mount -a
+chown -R 999:999 /var/lib/cassandra   # 官方映像以 cassandra (uid 999) 執行
+
+# Cassandra 建議關 swap、調高 map count
+sysctl -w vm.max_map_count=1048575
+
+# 非 seed 節點延後啟動（第 0 台 = seed 立即啟動）
+sleep ${start_delay_s}
+
+docker rm -f cassandra 2>/dev/null || true
+# --network host：listen / broadcast 都用固定私有 IP；app 經 9042 直連（SG 只開給 app 節點）
+# GossipingPropertyFileSnitch + DC=datacenter1：對應 app 的 CASSANDRA_DC（DCAwareRoundRobinPolicy）
+docker run -d --name cassandra --restart always --network host \
+  --ulimit nofile=100000:100000 --ulimit memlock=-1:-1 \
+  -v /var/lib/cassandra:/var/lib/cassandra \
+  -e CASSANDRA_CLUSTER_NAME="${cluster_name}" \
+  -e CASSANDRA_LISTEN_ADDRESS="${node_ip}" \
+  -e CASSANDRA_BROADCAST_ADDRESS="${node_ip}" \
+  -e CASSANDRA_RPC_ADDRESS="0.0.0.0" \
+  -e CASSANDRA_BROADCAST_RPC_ADDRESS="${node_ip}" \
+  -e CASSANDRA_SEEDS="${seed_ip}" \
+  -e CASSANDRA_DC=datacenter1 \
+  -e CASSANDRA_RACK=rack1 \
+  -e CASSANDRA_ENDPOINT_SNITCH=GossipingPropertyFileSnitch \
+  -e MAX_HEAP_SIZE="${max_heap}" \
+  -e HEAP_NEWSIZE="${heap_newsize}" \
+  cassandra:4.1

@@ -1,0 +1,140 @@
+name: Deploy Google Docs to AWS
+
+# 目前為「手動觸發」（workflow_dispatch）。
+# infra 尚未 terraform apply 前，push 自動觸發會在 OIDC assume-role 失敗（無 gdocs 角色/ECR）。
+# 待 infra apply + 設好 repo variable GDOCS_DEPLOY_ROLE_ARN（= terraform output gha_deploy_role_arn）後，
+# 再把下面 push: 區塊取消註解即可恢復「push 到 app 路徑自動部署」。
+# ⚠ 目錄名稱有空白（"Google Docs"）：所有路徑一律加引號。
+on:
+  workflow_dispatch: {}
+  # push:
+  #   branches: [main]
+  #   paths:
+  #     - "Google Docs/**"
+  #     - "!Google Docs/*.md"
+  #     - "!Google Docs/*.pptx"
+  #     - "!Google Docs/build_ppt.py"
+  #     - "!Google Docs/infra/**"
+  #     - "!Google Docs/loadtest/**"
+  #     - ".github/workflows/deploy-gdocs.yml"
+
+permissions:
+  id-token: write   # OIDC
+  contents: read
+
+env:
+  AWS_REGION: ap-northeast-1
+  PROJECT: gdocs
+  APP_DIR: Google Docs
+  ECR_REPOSITORY: gdocs
+  SSM_IMAGE_PARAM: /gdocs/IMAGE_URI
+
+jobs:
+  # OT 單元測試 + JS 交叉驗證（tests/cross_check.mjs 用 node 跑前端同一份 ot.js）
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Run tests
+        run: |
+          cd "$APP_DIR"
+          pip install -r requirements.txt pytest
+          pytest -q tests
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.GDOCS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # EC2 是 t4g (arm64)，runner 是 amd64 → 需用 QEMU + buildx 跨平台 build arm64
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build & push image (linux/arm64)
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          IMAGE_URI="$REGISTRY/$ECR_REPOSITORY:${GITHUB_SHA::12}"
+          docker buildx build --platform linux/arm64 \
+            -t "$IMAGE_URI" -t "$REGISTRY/$ECR_REPOSITORY:latest" \
+            --push "$APP_DIR"
+          echo "IMAGE_URI=$IMAGE_URI" >> "$GITHUB_ENV"
+
+      - name: Update IMAGE_URI in SSM
+        run: |
+          aws ssm put-parameter --name "$SSM_IMAGE_PARAM" --type String \
+            --value "$IMAGE_URI" --overwrite
+
+      # 共用：對 tag app=gdocs + role=<ROLE> 的 instance 跑 SSM run-command，等整體 Command 成功
+      - name: Write SSM helper
+        run: |
+          cat > /tmp/ssm-run.sh <<'EOF'
+          ssm_run() {
+            ROLE="$1"; CONCURRENCY="$2"; CMD="$3"
+            CMD_ID=$(aws ssm send-command \
+              --document-name "AWS-RunShellScript" \
+              --comment "$CMD ($ROLE) ${IMAGE_URI##*:}" \
+              --targets "Key=tag:app,Values=$PROJECT" "Key=tag:role,Values=$ROLE" \
+              --max-concurrency "$CONCURRENCY" \
+              --max-errors 0 \
+              --parameters "commands=[\"$CMD\"]" \
+              --query "Command.CommandId" --output text)
+            echo "[$ROLE] command: $CMD_ID"
+            for i in $(seq 1 100); do
+              sleep 6
+              STATUS=$(aws ssm list-command-invocations --command-id "$CMD_ID" \
+                --query "CommandInvocations[].Status" --output text || echo "")
+              echo "[$ROLE] status: $STATUS"
+              case "$STATUS" in
+                *Failed*|*Cancelled*|*TimedOut*) echo "[$ROLE] failed"; return 1;;
+              esac
+              CMD_STATUS=$(aws ssm list-commands --command-id "$CMD_ID" \
+                --query "Commands[0].Status" --output text || echo "")
+              if [ "$CMD_STATUS" = "Success" ]; then
+                echo "[$ROLE] all targets succeeded"; return 0
+              fi
+            done
+            echo "[$ROLE] timed out"; return 1
+          }
+          EOF
+
+      # 一次性 schema init（python -m app.tools.ensure_schema；CREATE ... IF NOT EXISTS 冪等）。
+      # 在 gc 那台（固定 1 台）用新映像跑，先於所有服務部署 → 新版若加了表，服務啟動時已存在。
+      - name: Init Cassandra schema (on gc instance)
+        run: |
+          . /tmp/ssm-run.sh
+          ssm_run gc 1 "/usr/local/bin/deploy-app.sh schema"
+
+      # 分段部署（Cassandra / Redpanda / etcd 帶的是 app=gdocs-* tag，永遠打不到）：
+      #   1) doc 一次一台（--max-concurrency 1）：SIGTERM → revoke etcd lease → ring 立刻變 → 每份文件寫 snapshot
+      #      + 4302 moved → client 經 gateway 重連到新 owner；新容器 /health 通過（重新 register、文件 handoff 回來）
+      #      才換下一台 → 同時間永遠只有一台在換。
+      #   2) viewer 一次一半：EventSource 自動重連，ALB 轉到另一半（任何 viewer 都能服務任何文件）。
+      #   3) gateway 一次一半：代理中的 WebSocket 斷線，client 自動重連到另一半。
+      #   4) gc（離線，無流量）。
+      - name: Deploy to EC2 via SSM run-command (doc → viewer → gateway → gc)
+        run: |
+          . /tmp/ssm-run.sh
+          ssm_run doc 1 /usr/local/bin/deploy-app.sh
+          ssm_run viewer 50% /usr/local/bin/deploy-app.sh
+          ssm_run gateway 50% /usr/local/bin/deploy-app.sh
+          ssm_run gc 1 /usr/local/bin/deploy-app.sh

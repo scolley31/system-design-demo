@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Google Docs — 協作編輯 Demo</title>
+  <style>
+    :root { --bg:#0f1420; --card:#1a2130; --line:#2b3446; --fg:#e7ecf3; --muted:#93a0b4; --accent:#4f8cff; --ok:#3fb950; --warn:#d29922; --bad:#f85149; }
+    * { box-sizing:border-box; }
+    body { margin:0; font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans TC",sans-serif; background:var(--bg); color:var(--fg); }
+    header { padding:12px 20px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+    header h1 { font-size:16px; margin:0; font-weight:600; }
+    .tag { font-size:12px; color:var(--muted); }
+    .wrap { display:grid; grid-template-columns:250px 1fr 340px; gap:14px; padding:14px 20px; max-width:1700px; margin:0 auto; }
+    @media (max-width:1200px){ .wrap { grid-template-columns:1fr; } }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; min-width:0; }
+    .card + .card { margin-top:14px; }
+    .card h2 { font-size:12px; margin:0 0 10px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); display:flex; align-items:center; gap:8px; }
+    .card h2 small { text-transform:none; font-weight:400; letter-spacing:0; }
+    label { display:block; font-size:12px; color:var(--muted); margin:8px 0 3px; }
+    input, select { width:100%; padding:7px 9px; background:#0d121c; border:1px solid var(--line); border-radius:6px; color:var(--fg); font-size:13px; }
+    input[type=checkbox] { width:auto; }
+    .row { display:flex; gap:8px; align-items:center; }
+    .row > * { min-width:0; } .grow { flex:1; }
+    button { white-space:nowrap; padding:7px 12px; background:var(--accent); color:#fff; border:0; border-radius:6px; font-size:13px; font-weight:600; cursor:pointer; }
+    button.ghost { background:transparent; border:1px solid var(--line); color:var(--fg); }
+    button.sm { padding:3px 8px; font-size:12px; font-weight:500; }
+    button.danger { background:transparent; border:1px solid var(--bad); color:var(--bad); }
+    button:disabled { opacity:.45; cursor:not-allowed; }
+    .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11px; }
+    .muted { color:var(--muted); } .hint { font-size:11px; color:var(--muted); margin-top:6px; }
+    .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:4px; vertical-align:middle; background:var(--muted); }
+    .dot.on { background:var(--ok); } .dot.wait { background:var(--warn); } .dot.off { background:var(--bad); }
+    .doc-item { padding:7px 10px; border:1px solid var(--line); border-radius:8px; margin-top:6px; cursor:pointer; }
+    .doc-item.sel { border-color:var(--accent); background:rgba(79,140,255,.08); }
+    .doc-item .n { font-weight:600; font-size:13px; }
+    .panes { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+    @media (max-width:900px){ .panes { grid-template-columns:1fr; } }
+    .pane { margin:0 !important; }
+    .ed { position:relative; height:300px; }
+    .ed textarea, .ed .mirror { position:absolute; inset:0; margin:0; padding:10px 12px; border-radius:8px; border:1px solid var(--line);
+      font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,"Noto Sans Mono CJK TC",monospace; white-space:pre-wrap; word-wrap:break-word; overflow-wrap:break-word; overflow:auto; }
+    .ed textarea { width:100%; height:100%; resize:none; background:#0d121c; color:var(--fg); outline:none; }
+    .ed textarea:focus { border-color:var(--accent); }
+    .ed textarea[readonly] { background:#111827; }
+    .ed .mirror { color:transparent; pointer-events:none; border-color:transparent; background:transparent; overflow:hidden; }
+    .caret { position:relative; display:inline-block; width:0; height:1.3em; vertical-align:text-bottom; border-left:2px solid; margin-left:-1px; }
+    .caret .flag { position:absolute; top:-1.25em; left:-2px; font:600 10px/1.4 -apple-system,sans-serif; color:#0b0f17; padding:0 4px; border-radius:3px 3px 3px 0; white-space:nowrap; }
+    .kv { display:grid; grid-template-columns:auto 1fr; gap:1px 10px; font-size:12px; margin-top:8px; }
+    .kv span:nth-child(odd){ color:var(--muted); }
+    .pill { display:inline-block; padding:1px 8px; border-radius:10px; font-size:11px; border:1px solid var(--line); margin:2px 4px 2px 0; }
+    .pill.ok { border-color:var(--ok); color:var(--ok); } .pill.warn { border-color:var(--warn); color:var(--warn); } .pill.bad { border-color:var(--bad); color:var(--bad); }
+    .node { display:flex; align-items:center; gap:6px; padding:6px 0; border-bottom:1px solid var(--line); font-size:12px; flex-wrap:wrap; }
+    .bar { height:8px; border-radius:4px; background:#0d121c; overflow:hidden; display:flex; margin:6px 0; }
+    .log { height:150px; overflow:auto; font-family:ui-monospace,Menlo,monospace; font-size:11px; color:var(--muted); white-space:pre-wrap; word-break:break-all; }
+    .log .in { color:#9fe0a8; } .log .out { color:#9cc0ff; } .log .sys { color:#e3b341; }
+    .users span { margin-right:6px; font-size:12px; }
+    .ctrl { display:flex; gap:10px; align-items:center; flex-wrap:wrap; font-size:12px; color:var(--muted); margin-bottom:8px; }
+    .ctrl select { width:auto; padding:3px 6px; font-size:12px; }
+    .ctrl label { margin:0; display:flex; align-items:center; gap:4px; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>📝 Google Docs — 協作編輯（OT）</h1>
+  <span class="tag" id="mode">…</span>
+  <span class="tag">兩個編輯窗＝兩位使用者；調高延遲或切離線，同時打字，看 OT 怎麼讓大家收斂到同一份內容</span>
+</header>
+<div class="wrap">
+  <!-- 左：文件 -->
+  <div>
+    <div class="card">
+      <h2>文件 <small>Metadata Service</small></h2>
+      <div class="row"><input id="title" class="grow" placeholder="文件標題" value="系統設計筆記" /><button id="create">建立</button></div>
+      <div class="hint">建立者：alice（docs + docs_by_user）</div>
+      <div id="docs"></div>
+      <div class="row" style="margin-top:10px"><input id="openId" class="grow mono" placeholder="d_xxxxxxxxxxxx" /><button class="ghost" id="open">開啟</button></div>
+    </div>
+    <div class="card">
+      <h2>儲存 / Compaction <small id="stDoc"></small></h2>
+      <div class="kv" id="storage"><span>—</span><span></span></div>
+      <div class="row" style="margin-top:8px"><button class="ghost sm" id="runGc">立刻跑 GC</button><span class="hint" id="gcInfo"></span></div>
+      <div class="hint">owner 每 <b id="snapEvery">N</b> 個 op 寫一次 snapshot；GC worker 刪掉 snapshot 之前超過 <b id="retain">M</b> 個的 op、舊 snapshot 只留 2 份。</div>
+    </div>
+  </div>
+
+  <!-- 中：編輯器 -->
+  <div>
+    <div class="panes" id="panes"></div>
+    <div class="card" style="margin-top:14px">
+      <h2>Viewer Mode <small>Kafka → viewer cluster → SSE（唯讀，不經過 owner）</small> <span id="vStatus" class="pill">未連線</span></h2>
+      <div class="ed" style="height:150px"><textarea id="vText" readonly placeholder="開啟文件後自動訂閱"></textarea></div>
+      <div class="hint mono" id="vInfo"></div>
+    </div>
+  </div>
+
+  <!-- 右：cluster -->
+  <div>
+    <div class="card">
+      <h2>Doc Server Ring <small>consistent hashing：owner = ring(doc_id, healthy_nodes)</small></h2>
+      <div id="ring"></div>
+      <div class="hint" id="ringHint"></div>
+    </div>
+    <div class="card">
+      <h2>事件</h2>
+      <div class="log" id="log"></div>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import { OTClient, apply, transformIndex, fromDiff, u16ToCp, cpToU16, cpLen } from "/static/ot.js";
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const api = async (path, opt) => { const r = await fetch(path, opt); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.detail || r.status); return j; };
+const COLORS = ["#4f8cff", "#3fb950", "#d29922", "#f85149", "#bc8cff", "#39c5cf"];
+let META = {}, DOC = null;
+
+function log(cls, msg) {
+  const el = $("log"), d = document.createElement("div");
+  d.className = cls; d.textContent = `${new Date().toLocaleTimeString()} ${msg}`;
+  el.prepend(d); while (el.childNodes.length > 200) el.lastChild.remove();
+}
+
+// ------------------------------------------------------------------ 延遲模擬：送出 / 收到的 frame 都排在「到期時間」佇列，順序不變
+class DelayLine {
+  constructor(fn) { this.fn = fn; this.q = []; this.timer = null; this.ms = 0; }
+  push(x) { this.q.push([performance.now() + this.ms, x]); this.tick(); }
+  tick() {
+    clearTimeout(this.timer);
+    const now = performance.now();
+    while (this.q.length && this.q[0][0] <= now) this.fn(this.q.shift()[1]);
+    if (this.q.length) this.timer = setTimeout(() => this.tick(), this.q[0][0] - now);
+  }
+  clear() { this.q = []; clearTimeout(this.timer); }
+}
+
+// ------------------------------------------------------------------ 一個編輯窗 = 一位使用者（一條 WebSocket、一個 OTClient）
+class Pane {
+  constructor(user, idx) {
+    this.user = user; this.idx = idx;
+    this.clientId = `web-${user}-${Math.random().toString(36).slice(2, 8)}`;
+    this.client = null; this.ws = null; this.docId = null; this.offline = false; this.retry = 0;
+    this.cursors = new Map();        // client_id → {pos(cp), name, color}
+    this.users = new Map();
+    this.info = {}; this.stats = { sent: 0, acked: 0, remote: 0, transformedAcks: 0 };
+    this.el = document.createElement("div");
+    this.el.className = "card pane";
+    this.el.innerHTML = `
+      <h2><span class="dot" data-k="dot"></span>${user} <small data-k="status">未連線</small></h2>
+      <div class="ctrl">
+        <label>延遲 <select data-k="lat"><option value="0">0 ms</option><option value="300">300 ms</option><option value="1500">1.5 s</option><option value="4000">4 s</option></select></label>
+        <label><input type="checkbox" data-k="off" /> 離線</label>
+        <span class="users" data-k="users"></span>
+      </div>
+      <div class="ed"><textarea data-k="ta" spellcheck="false" placeholder="開啟文件後開始打字" disabled></textarea><div class="mirror" data-k="mirror"></div></div>
+      <div class="kv mono" data-k="kv"></div>`;
+    const q = (k) => this.el.querySelector(`[data-k=${k}]`);
+    this.ta = q("ta"); this.mirror = q("mirror"); this.kv = q("kv"); this.dot = q("dot"); this.status = q("status"); this.usersEl = q("users");
+    this.out = new DelayLine((f) => this._wsSend(f));
+    this.inn = new DelayLine((f) => this._onFrame(f));
+    q("lat").onchange = (e) => { this.out.ms = this.inn.ms = +e.target.value; };
+    q("off").onchange = (e) => this.setOffline(e.target.checked);
+    this.ta.addEventListener("input", () => this._onInput());
+    this.ta.addEventListener("scroll", () => { this.mirror.scrollTop = this.ta.scrollTop; });
+    for (const ev of ["keyup", "click", "select", "focus"]) this.ta.addEventListener(ev, () => this._cursorSoon());
+  }
+
+  open(docId) {
+    this.close();
+    this.docId = docId; this.client = null; this.cursors.clear(); this.users.clear();
+    this.ta.value = ""; this.ta.disabled = true; this.lastText = "";
+    this.connect();
+  }
+  close() { if (this.ws) { this.ws.onclose = null; this.ws.close(); this.ws = null; } this.out.clear(); this.inn.clear(); }
+
+  connect() {
+    if (!this.docId || this.offline) return;
+    const qs = new URLSearchParams({ doc_id: this.docId, user_id: this.user, name: this.user, client_id: this.clientId });
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?${qs}`);
+    this.ws = ws; this.setStatus("wait", "連線中…");
+    ws.onopen = () => { this.retry = 0; ws.send(JSON.stringify({ type: "join", last_seq: this.client ? this.client.seq : -1 })); };
+    ws.onmessage = (e) => this.inn.push(JSON.parse(e.data));
+    ws.onclose = (e) => {
+      if (this.ws !== ws) return;
+      this.ws = null; this.inn.clear(); this.out.clear();   // 沒送到的 frame 就當丟了：inflight 會在 resume 時重送
+      const code = e.code;
+      const why = { 4302: "文件換 owner（handoff）", 4410: "base 太舊，重新載入", 4409: "同 client_id 在別處登入", 4404: "文件不存在", 1013: "暫時沒有可用的 doc server", 4429: "編輯者太多" }[code] || `連線關閉`;
+      log("sys", `[${this.user}] close ${code}：${why}`);
+      if (code === 4409 || code === 4404 || this.offline) { this.setStatus("off", this.offline ? "離線（編輯先留在本地）" : why); return; }
+      const delay = code === 4302 ? 100 : Math.min(5000, 300 * 2 ** this.retry++);
+      this.setStatus("wait", `${why}，${delay} ms 後重連`);
+      setTimeout(() => this.connect(), delay);
+    };
+  }
+  setOffline(v) {
+    this.offline = v;
+    if (v) { this.close(); this.setStatus("off", "離線（編輯先留在本地）"); this.render(); }
+    else this.connect();
+  }
+  setStatus(cls, text) { this.dot.className = `dot ${cls}`; this.status.textContent = text; }
+  send(f) { this.out.push(f); }
+  _wsSend(f) {
+    if (this.ws && this.ws.readyState === 1) { this.ws.send(JSON.stringify(f)); if (f.type === "op") { this.stats.sent++; log("out", `[${this.user}] → op c${f.client_seq} base ${f.base_seq} ${JSON.stringify(f.op)}`); } }
+  }
+
+  // ------------------------------------------------ server → client
+  _onFrame(f) {
+    const c = this.client;
+    switch (f.type) {
+      case "init": {
+        if (c && f.reset && c.state !== "synced") log("sys", `[${this.user}] 斷線太久：未送出的本地編輯被丟棄（拿到 init）`);
+        this.client = new OTClient(f.seq, f.text, (x) => this.send(x));
+        this.info = { owner: f.owner, snapshot_seq: f.snapshot_seq, replayed: f.replayed_on_load, title: f.title };
+        this._setText(f.text, null);
+        this._people(f.users, f.cursors);
+        this.ta.disabled = false;
+        this.setStatus("on", `已連線 · owner ${f.owner}`);
+        log("in", `[${this.user}] ← init seq ${f.seq}（snapshot@${f.snapshot_seq} + 重放 ${f.replayed_on_load} 個 op）owner ${f.owner}`);
+        break;
+      }
+      case "resume": {
+        let n = 0;
+        for (const o of f.ops) { if (this._serverOp(o)) n++; }
+        this.info.owner = f.owner;
+        this._people(f.users, f.cursors);
+        this.client.resend();                      // inflight 用同一個 client_seq 重送 → server 去重
+        this.ta.disabled = false;
+        this.setStatus("on", `已連線 · owner ${f.owner}`);
+        log("in", `[${this.user}] ← resume：補 ${f.ops.length} 個 op（套用 ${n} 個別人的），${c.state}`);
+        break;
+      }
+      case "ack":
+        if (!c || f.client_seq !== c.inflightSeq) break;      // 重送造成的 dup ack → 忽略
+        c.onAck(f.seq); this.stats.acked++;
+        if (f.transformed) { this.stats.transformedAcks++; log("in", `[${this.user}] ← ack c${f.client_seq} → seq ${f.seq}（server 先對 ${f.transformed} 個併發 op 做了 transform）`); }
+        break;
+      case "op": this._serverOp(f); break;
+      case "cursor": {
+        let pos = f.pos;                           // head 座標 → 再套上我本地還沒被確認的編輯
+        if (c && c.inflight) pos = transformIndex(pos, c.inflight);
+        if (c && c.buffer) pos = transformIndex(pos, c.buffer);
+        this.cursors.set(f.client_id, { pos, name: f.name, color: f.color });
+        break;
+      }
+      case "presence":
+        if (f.event === "join") this.users.set(f.client_id, f);
+        else { this.users.delete(f.client_id); this.cursors.delete(f.client_id); }
+        break;
+      case "moved": log("sys", `[${this.user}] ← moved（${f.reason}）seq ${f.seq} → 新 owner ${f.new_owner || "?"}`); break;
+      case "error": log("sys", `[${this.user}] ← error ${f.code}`); break;
+    }
+    this.render();
+  }
+  // 回傳 true = 套用了別人的 op
+  _serverOp(o) {
+    const c = this.client;
+    if (o.client_id === this.clientId) {           // resume 時看到自己的 op：代表 server 其實收到了 → 當成 ack
+      if (c.inflight && o.client_seq === c.inflightSeq) c.onAck(o.seq);
+      return false;
+    }
+    const before = this.ta.value;
+    const applied = c.onRemote(o.seq, o.op);
+    this.stats.remote++;
+    for (const [k, cur] of this.cursors) cur.pos = transformIndex(cur.pos, applied, k === o.client_id);   // 作者的游標跟著它打的字走
+    this._setText(c.text, applied, before);
+    return true;
+  }
+
+  // ------------------------------------------------ 本地編輯
+  _onInput() {
+    const c = this.client;
+    if (!c) return;
+    const op = fromDiff(c.text, this.ta.value);     // textarea 的變化 → 一個 op（code point 單位）
+    c.applyLocal(op);
+    for (const cur of this.cursors.values()) cur.pos = transformIndex(cur.pos, op);
+    this.lastText = c.text;
+    this._cursorSoon(); this.render();
+  }
+  // 遠端 op 進來：換文字但保住自己的游標（用 transformIndex 把選取範圍挪過去）
+  _setText(text, op, before) {
+    const ta = this.ta, focused = document.activeElement === ta;
+    let s = ta.selectionStart, e = ta.selectionEnd;
+    if (op && before !== undefined) {
+      s = cpToU16(text, transformIndex(u16ToCp(before, s), op));
+      e = cpToU16(text, transformIndex(u16ToCp(before, e), op));
+    }
+    const top = ta.scrollTop;
+    ta.value = text; this.lastText = text;
+    if (focused || op) { ta.setSelectionRange(s, e); }
+    ta.scrollTop = top;
+  }
+  _cursorSoon() {
+    if (this._ct) return;
+    this._ct = setTimeout(() => {
+      this._ct = null;
+      const c = this.client;
+      if (!c || !this.ws) return;
+      // 游標要用「seq 那個版本」的座標：還有沒確認的本地編輯時，本地座標 ≠ seq 座標 → 等 ack 後再送
+      if (c.state !== "synced") { this._cursorSoon(); return; }
+      this.send({ type: "cursor", pos: u16ToCp(this.ta.value, this.ta.selectionStart), seq: c.seq });
+    }, 100);
+  }
+  _people(users, cursors) {
+    this.users = new Map(users.filter((u) => u.client_id !== this.clientId).map((u) => [u.client_id, u]));
+    this.cursors = new Map();
+    for (const k of cursors || []) {
+      if (k.client_id === this.clientId) continue;
+      const u = this.users.get(k.client_id) || {};
+      this.cursors.set(k.client_id, { pos: k.pos, name: u.name || k.client_id, color: u.color || "#888" });
+    }
+  }
+
+  // ------------------------------------------------ 畫面
+  render() {
+    const c = this.client, text = this.ta.value;
+    // 游標 overlay：mirror div 和 textarea 同字型 / 同換行，在對應位置插入 0 寬的彩色 caret
+    const marks = [...this.cursors.values()].map((k) => ({ ...k, u: cpToU16(text, Math.min(k.pos, cpLen(text))) })).sort((a, b) => a.u - b.u);
+    let html = "", at = 0;
+    for (const m of marks) {
+      html += esc(text.slice(at, m.u)) + `<span class="caret" style="border-color:${m.color}"><span class="flag" style="background:${m.color}">${esc(m.name)}</span></span>`;
+      at = m.u;
+    }
+    this.mirror.innerHTML = html + esc(text.slice(at)) + "\n";
+    this.mirror.scrollTop = this.ta.scrollTop;
+    this.usersEl.innerHTML = [...this.users.values()].map((u) => `<span style="color:${u.color}">● ${esc(u.name)}${u.mode === "view" ? "（看）" : ""}</span>`).join("");
+    if (!c) { this.kv.innerHTML = ""; return; }
+    const st = c.state, pill = st === "synced" ? "ok" : "warn";
+    this.kv.innerHTML = `
+      <span>client</span><span><span class="pill ${pill}">${st}</span>${c.inflight ? `inflight c${c.inflightSeq} ${esc(JSON.stringify(c.inflight)).slice(0, 60)}` : ""}</span>
+      <span>buffer</span><span>${c.buffer ? esc(JSON.stringify(c.buffer)).slice(0, 80) : "—"}</span>
+      <span>seq</span><span>${c.seq}（owner ${esc(this.info.owner || "?")}，載入時 snapshot@${this.info.snapshot_seq ?? "?"} + 重放 ${this.info.replayed ?? "?"}）</span>
+      <span>op</span><span>送 ${this.stats.sent} · ack ${this.stats.acked}（被 transform ${this.stats.transformedAcks}）· 收別人 ${this.stats.remote}</span>`;
+  }
+}
+
+// ------------------------------------------------------------------ viewer（SSE）
+let es = null, vText = "", vSeq = 0;
+function openViewer(url) {
+  if (es) es.close();
+  vText = ""; vSeq = 0; $("vText").value = "";
+  if (!url) { $("vStatus").textContent = "無 viewer node"; return; }
+  const connect = () => {
+    es = new EventSource(url + (vSeq ? `?resume_seq=${vSeq}` : ""));
+    es.addEventListener("hello", (e) => { const d = JSON.parse(e.data); $("vStatus").className = "pill ok"; $("vStatus").textContent = `viewer ${d.viewer}`; });
+    es.addEventListener("snapshot", (e) => { const d = JSON.parse(e.data); vText = d.text; vSeq = d.seq; $("vText").value = vText; $("vInfo").textContent = `snapshot@${vSeq}`; });
+    es.addEventListener("op", (e) => {
+      const d = JSON.parse(e.data);
+      if (d.seq <= vSeq) return;
+      vText = apply(vText, d.op); vSeq = d.seq; $("vText").value = vText;
+      $("vInfo").textContent = `seq ${vSeq} · 最後一筆 by ${d.user_id || "?"}${d.ts ? `（端到端 ${Math.max(0, Date.now() - d.ts)} ms）` : ""}`;
+    });
+    es.onerror = () => { $("vStatus").className = "pill warn"; $("vStatus").textContent = "重連中（帶 resume_seq）"; es.close(); setTimeout(connect, 1000); };
+  };
+  connect();
+}
+
+// ------------------------------------------------------------------ 文件
+const panes = [new Pane("alice", 0), new Pane("bob", 1)];
+panes.forEach((p) => $("panes").appendChild(p.el));
+
+async function loadDocs() {
+  const docs = await api("/v1/docs?recent=1");
+  $("docs").innerHTML = docs.map((d) => `<div class="doc-item ${DOC === d.doc_id ? "sel" : ""}" data-id="${d.doc_id}"><div class="n">${esc(d.title)}</div><div class="mono muted">${d.doc_id} · ${esc(d.created_by || "")}</div></div>`).join("") || `<div class="hint">還沒有文件</div>`;
+  $("docs").querySelectorAll(".doc-item").forEach((el) => (el.onclick = () => openDoc(el.dataset.id)));
+}
+async function openDoc(id) {
+  const d = await api(`/v1/docs/${id}`);
+  DOC = id; history.replaceState(null, "", `#${id}`); $("openId").value = id; $("stDoc").textContent = id;
+  log("sys", `開啟 ${d.title}（${id}）→ ring 算出 owner = ${d.owner}`);
+  panes.forEach((p) => p.open(id));
+  openViewer(d.viewer_url);
+  loadDocs(); refreshStorage();
+}
+$("create").onclick = async () => {
+  const d = await api("/v1/docs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: $("title").value, user_id: "alice" }) });
+  await openDoc(d.doc_id);
+};
+$("open").onclick = () => $("openId").value.trim() && openDoc($("openId").value.trim());
+$("runGc").onclick = async () => {
+  try { const r = await api("/api/debug/gc", { method: "POST" }); $("gcInfo").textContent = `${r.docs} 份文件、刪 ${r.ranges_deleted} 個 range（${r.ms} ms）`; }
+  catch (e) { $("gcInfo").textContent = String(e.message); }
+  refreshStorage();
+};
+
+async function refreshStorage() {
+  if (!DOC) return;
+  try {
+    const s = await api(`/v1/docs/${DOC}/storage`);
+    $("storage").innerHTML = `<span>ops 表</span><span>${s.ops.count} 列（seq ${s.ops.min_seq ?? "—"} … ${s.ops.max_seq ?? "—"}）</span>
+      <span>snapshots</span><span class="mono">${s.snapshots.map((x) => "@" + x).join(" ") || "—"}</span>`;
+  } catch (e) { /* ignore */ }
+}
+
+// ------------------------------------------------------------------ cluster
+async function refreshCluster() {
+  let c;
+  try { c = await api("/api/cluster"); } catch (e) { $("ring").innerHTML = `<div class="hint">${esc(e.message)}</div>`; return; }
+  const nodes = c.ring.doc_nodes, spread = c.ring.spread || {};
+  const color = (n) => COLORS[Math.max(0, [...nodes].sort().indexOf(n)) % COLORS.length];
+  const mine = DOC && panes[0].info.owner;
+  let html = `<div class="bar">${nodes.map((n) => `<div style="width:${(spread[n] || 0) * 100}%;background:${color(n)}" title="${n} ${Math.round((spread[n] || 0) * 100)}%"></div>`).join("")}</div>`;
+  for (const n of nodes) {
+    const s = (c.doc_states || {})[n];
+    const docs = s ? s.docs : [];
+    const kill = META.mode === "cluster" && META.allow_debug
+      ? `<button class="ghost sm" data-kill="${n}" data-mode="graceful">graceful</button><button class="danger sm" data-kill="${n}" data-mode="hard">kill -9</button>` : "";
+    html += `<div class="node"><span class="dot on" style="background:${color(n)}"></span><b>${n}</b>${n === mine ? `<span class="pill ok">目前文件 owner</span>` : ""}
+      <span class="muted">${Math.round((spread[n] || 0) * 100)}% 文件 · 載入 ${docs.length} 份</span><span style="margin-left:auto;display:flex;gap:4px">${kill}</span>
+      <div class="mono muted" style="width:100%">${docs.map((d) => `${d.doc_id} seq ${d.seq} snap@${d.snapshot_seq} ✍${d.editors}`).join("<br>") || "（沒有載入中的文件）"}
+      ${s && s.stats ? `<br>handoff ${s.stats.handoffs_out || 0} · 載入 ${s.stats.loads || 0} · transform ${s.stats.transformed_ops || 0}/${s.stats.ops || 0}` : ""}</div></div>`;
+  }
+  const vs = Object.entries(c.viewer_states || {});
+  html += `<div class="hint">viewer：${vs.map(([k, v]) => `${k}（${v ? v.docs.reduce((a, d) => a + d.viewers, 0) : "?"} 人在看）`).join("、") || "—"}
+    ${c.gc && c.gc.last_run ? ` · GC 上次 ${new Date(c.gc.last_run.t * 1000).toLocaleTimeString()}` : ""}</div>`;
+  $("ring").innerHTML = html;
+  $("ring").querySelectorAll("[data-kill]").forEach((b) => (b.onclick = async () => {
+    log("sys", `💥 ${b.dataset.mode === "hard" ? "kill -9" : "graceful 關閉"} ${b.dataset.kill}`);
+    try { await api("/api/debug/kill", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: b.dataset.kill, mode: b.dataset.mode }) }); }
+    catch (e) { log("sys", `kill 失敗：${e.message}`); }
+  }));
+  $("ringHint").textContent = `${c.ring.vnodes} 個虛擬節點 / 台 · registry ${META.registry_backend}（rev ${c.revision ?? "-"}）· gateway ${c.gateway.node_id} 代理中 ${Object.values(c.gateway.active_by_owner || {}).reduce((a, b) => a + b, 0)} 條`;
+}
+
+(async () => {
+  META = await api("/api/config/meta");
+  $("mode").textContent = `${META.mode} · store ${META.store_backend} · queue ${META.queue_backend} · registry ${META.registry_backend}`;
+  $("snapEvery").textContent = META.snapshot_every; $("retain").textContent = META.retain_ops;
+  await loadDocs();
+  const h = location.hash.slice(1);
+  if (/^d_[0-9a-f]{12}$/.test(h)) openDoc(h).catch(() => {});
+  refreshCluster(); setInterval(refreshCluster, 2000); setInterval(refreshStorage, 3000);
+})();
+</script>
+</body>
+</html>

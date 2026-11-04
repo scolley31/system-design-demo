@@ -1,0 +1,47 @@
+#!/bin/bash
+set -euxo pipefail
+
+dnf install -y docker
+systemctl enable --now docker
+
+# ---------- 資料盤：等 EBS attach（Nitro 上是 NVMe，用 volume id 找裝置）→ 第一次格式化 → 掛載 ----------
+VOL_ID="${volume_id}"
+DEV="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_$${VOL_ID//-/}"
+for i in $(seq 1 120); do
+  [ -e "$DEV" ] && break
+  sleep 5
+done
+[ -e "$DEV" ] || { echo "data volume $VOL_ID not attached"; exit 1; }
+
+if ! blkid "$DEV" >/dev/null 2>&1; then
+  mkfs.xfs "$DEV"      # Redpanda 建議 XFS；只有第一次（空盤）才格式化
+fi
+mkdir -p /var/lib/redpanda
+UUID="$(blkid -s UUID -o value "$DEV")"
+grep -q "$UUID" /etc/fstab || echo "UUID=$UUID /var/lib/redpanda xfs defaults,nofail,noatime 0 2" >> /etc/fstab
+mount -a
+chown -R 101:101 /var/lib/redpanda   # 官方映像以 redpanda (uid 101) 執行
+
+docker rm -f redpanda 2>/dev/null || true
+# --network host：advertise 固定私有 IP:9092（app 的 KAFKA_BOOTSTRAP）；t4g.medium 4GB → --memory 2G
+# --overprovisioned：burstable instance 上不要 pin CPU / busy-poll
+docker run -d --name redpanda --restart always --network host \
+  -v /var/lib/redpanda:/var/lib/redpanda/data \
+  redpandadata/redpanda:v24.2.7 \
+  redpanda start \
+  --smp 1 --memory 2G --reserve-memory 0M --overprovisioned --check=false \
+  --kafka-addr internal://0.0.0.0:9092 \
+  --advertise-kafka-addr internal://${node_ip}:9092 \
+  --rpc-addr 0.0.0.0:33145 \
+  --advertise-rpc-addr ${node_ip}:33145
+
+# 等 broker 健康 → 建 topic（已存在就略過；與 compose 的 init-topic 相同）
+for i in $(seq 1 60); do
+  if docker exec redpanda rpk cluster health -X brokers=${node_ip}:9092 2>/dev/null | grep -q 'Healthy:.*true'; then
+    break
+  fi
+  sleep 3
+done
+docker exec redpanda rpk topic create ${topic} -p ${partitions} -r 1 \
+  -c retention.ms=${retention_ms} -X brokers=${node_ip}:9092 \
+  || docker exec redpanda rpk topic describe ${topic} -X brokers=${node_ip}:9092

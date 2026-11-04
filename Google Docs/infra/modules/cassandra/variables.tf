@@ -1,0 +1,11 @@
+variable "project" { type = string }
+variable "azs" { type = list(string) }          # 與 subnet_ids 一一對應（EBS 要建在同一個 AZ）
+variable "subnet_ids" { type = list(string) }   # 私有子網；第 i 台放在 subnet_ids[i % n]
+variable "subnet_cidrs" { type = list(string) } # 用來算固定 private_ip（cidrhost(cidr, 60 + i)）
+variable "cassandra_sg_id" { type = string }
+variable "instance_type" { type = string }
+variable "node_count" { type = number }
+variable "volume_size_gb" { type = number }
+variable "max_heap" { type = string }
+variable "heap_newsize" { type = string }
+variable "ssm_prefix" { type = string }

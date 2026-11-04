@@ -1,0 +1,148 @@
+#!/bin/bash
+set -euxo pipefail
+
+dnf update -y
+dnf install -y docker
+systemctl enable --now docker
+
+# 部署腳本：從 SSM 撈設定 → ECR 登入 → pull →（gc：先跑 schema init）→ 優雅停舊容器 → 起新容器 → 等 /health。
+# 開機時執行一次；CI/CD 也用 SSM run-command 呼叫同一支腳本做重新部署
+# （doc 一次一台、viewer / gateway 一次一半，見 .github/workflows/deploy-gdocs.yml）。
+#   deploy-app.sh          部署本角色
+#   deploy-app.sh schema   只跑一次性 schema init（python -m app.tools.ensure_schema，IF NOT EXISTS 冪等）
+# ROLE 由 Terraform 依 ASG（gateway / doc / viewer / gc）注入。
+cat > /usr/local/bin/deploy-app.sh <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+MODE="$${1:-deploy}"
+REGION="${region}"
+PREFIX="${ssm_prefix}"
+ROLE="${role}"
+PORT="${port}"
+NAME="${project}"
+
+get() {
+  aws ssm get-parameter --region "$REGION" --name "$1" --with-decryption \
+    --query Parameter.Value --output text 2>/dev/null || echo ""
+}
+
+IMAGE_URI="$(get "$PREFIX/IMAGE_URI")"
+if [ -z "$IMAGE_URI" ] || [ "$IMAGE_URI" = "None" ]; then
+  echo "IMAGE_URI not set yet; nothing to deploy."
+  exit 0
+fi
+
+# IMDSv2：instance id（NODE_ID / log stream）+ 私有 IP（doc / viewer 寫進 etcd 的 advertise 位址）
+TOKEN="$(curl -s -X PUT 'http://169.254.169.254/latest/api/token' -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')"
+IID="$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)"
+IP="$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/local-ipv4)"
+
+# 容器 env（對應 app/config.py、app/auth.py）。寫成 env-file，部署與 schema init 共用同一份。
+# NODE_ID = <role>-<instance-id>：viewer 的 Kafka consumer group 是 viewer-<NODE_ID> → 每台各讀全部 partition。
+# --network host：ADVERTISE_* 是 gateway 連得到的 instance 私有 IP（doc：gateway 代理 /internal/ws 到這裡）。
+# PUBLIC_PATH=""：瀏覽器直接打 /view/{doc}/events，ALB 依 path 轉給 viewer target group。
+#
+# ⚠ app 的後端是 env-gated：ETCD_URL / CASSANDRA_HOSTS / KAFKA_BOOTSTRAP 沒設會「安靜地」退回
+#   記憶體 registry / SQLite / 行程內 bus（單機 dev 模式）→ 這裡缺任何一個就直接失敗，不要起容器。
+ETCD_URL="$(get "${etcd_url_param}")"
+CASSANDRA_HOSTS="$(get "${cassandra_hosts_param}")"
+KAFKA_BOOTSTRAP="$(get "${kafka_bootstrap_param}")"
+for v in ETCD_URL CASSANDRA_HOSTS KAFKA_BOOTSTRAP; do
+  if [ -z "$${!v}" ] || [ "$${!v}" = "None" ]; then
+    echo "$v not set in SSM; refusing to start in single-node fallback mode."
+    exit 1
+  fi
+done
+
+mkdir -p /etc/$NAME
+umask 077
+cat > /etc/$NAME/app.env <<ENV
+ROLE=$ROLE
+NODE_ID=$ROLE-$IID
+PORT=$PORT
+ADVERTISE_WS=ws://$IP:$PORT/internal/ws
+ADVERTISE_HTTP=http://$IP:$PORT
+PUBLIC_PATH=
+ETCD_URL=$ETCD_URL
+CASSANDRA_HOSTS=$CASSANDRA_HOSTS
+CASSANDRA_DC=$(get "$PREFIX/CASSANDRA_DC")
+CASSANDRA_RF=$(get "$PREFIX/CASSANDRA_RF")
+KAFKA_BOOTSTRAP=$KAFKA_BOOTSTRAP
+KAFKA_TOPIC=$(get "$PREFIX/KAFKA_TOPIC")
+LEASE_TTL_S=$(get "$PREFIX/LEASE_TTL_S")
+SNAPSHOT_EVERY=$(get "$PREFIX/SNAPSHOT_EVERY")
+RETAIN_OPS=$(get "$PREFIX/RETAIN_OPS")
+GC_INTERVAL_S=$(get "$PREFIX/GC_INTERVAL_S")
+ALLOW_DEBUG=$(get "$PREFIX/ALLOW_DEBUG")
+AUTH_ENABLED=$(get "$PREFIX/AUTH_ENABLED")
+COGNITO_REGION=$(get "$PREFIX/COGNITO_REGION")
+COGNITO_USER_POOL_ID=$(get "$PREFIX/COGNITO_USER_POOL_ID")
+COGNITO_CLIENT_ID=$(get "$PREFIX/COGNITO_CLIENT_ID")
+ENV
+
+REGISTRY="$(echo "$IMAGE_URI" | cut -d/ -f1)"
+aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+docker pull "$IMAGE_URI"
+
+# 一次性 schema init（keyspace + 4 張表；app 本身不跑 DDL，與 compose 的 init-schema 相同）。
+# 只在 gc 這台跑（固定 1 台）→ 不會有多台同時下 DDL 造成 schema disagreement。
+run_schema() {
+  docker run --rm --network host --env-file /etc/$NAME/app.env \
+    --log-driver=awslogs \
+    --log-opt awslogs-region="$REGION" \
+    --log-opt awslogs-group="$PREFIX/app" \
+    --log-opt awslogs-create-group=true \
+    --log-opt awslogs-stream="schema/$IID" \
+    "$IMAGE_URI" python -m app.tools.ensure_schema
+}
+
+if [ "$MODE" = "schema" ]; then
+  run_schema
+  exit 0
+fi
+%{ if role == "gc" ~}
+# 開機（首次上線）也先確保 schema 存在，其他角色連得上 keyspace 後才會啟動完成。
+# Cassandra 可能與本機同時開機（首次 apply）：ensure_schema 自己重試 ~3 分鐘，外層再重試 5 輪。
+for i in 1 2 3 4 5; do
+  run_schema && break
+  echo "schema init failed (attempt $i), retry in 10s"
+  sleep 10
+done
+%{ endif ~}
+
+# 優雅下線：SIGTERM →
+#   doc     先 revoke etcd lease（ring 立刻變）→ 每份文件寫 snapshot → 關閉 client（4302 moved）→ client 重連到新 owner
+#   viewer  revoke lease、關閉 SSE（EventSource 自動重連，ALB 轉到別台）
+#   gateway revoke lease、關閉代理中的 WebSocket（client 自動重連到其他 gateway）
+# uvicorn --timeout-graceful-shutdown 5；docker stop -t ${stop_timeout} 之後才 SIGKILL。
+docker stop -t ${stop_timeout} "$NAME" 2>/dev/null || true
+docker rm -f "$NAME" 2>/dev/null || true
+
+# Monitoring：app 日誌送 CloudWatch Logs（awslogs driver；metric filter 抓 doc_handoff / seq_conflict 等）
+docker run -d --name "$NAME" --restart unless-stopped --network host \
+  --stop-timeout ${stop_timeout} \
+  --log-driver=awslogs \
+  --log-opt awslogs-region="$REGION" \
+  --log-opt awslogs-group="$PREFIX/app" \
+  --log-opt awslogs-create-group=true \
+  --log-opt awslogs-stream="$ROLE/$IID" \
+  --env-file /etc/$NAME/app.env \
+  -e AWS_DEFAULT_REGION="$REGION" \
+  "$IMAGE_URI"
+
+# 等本機 /health 通過才算部署成功：CI/CD 的 doc 一次一台（max-concurrency 1）靠這個
+# 確保「上一台已經重新 register、接回它的文件」才去停下一台。
+for i in $(seq 1 60); do
+  if curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
+    echo "$ROLE healthy"
+    exit 0
+  fi
+  sleep 3
+done
+echo "$ROLE did not become healthy in 180s"
+docker logs --tail 50 "$NAME" || true
+exit 1
+SCRIPT
+
+chmod +x /usr/local/bin/deploy-app.sh
+/usr/local/bin/deploy-app.sh || true
