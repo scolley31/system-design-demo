@@ -1,11 +1,11 @@
-"""產生 YouTube（Tube demo）系統設計簡報（.pptx）。
+"""產生 YouTube 系統設計簡報（.pptx）。
 
-從 DESIGN.md / README.md 的決策地圖、API、上傳（presign + multipart + 續傳）、物件儲存事件觸發、
-Temporal 後處理 DAG、HLS / ABR、擴展、資料模型、實測結果與部署整理成投影片。視覺風格沿用 Google Docs/build_ppt.py。
+Part A（系統設計）：依「Design YouTube」PDF 的順序 — 需求 → 實體與 API → high-level design 一步步長出來
+（每張圖配「為什麼 / 替代方案」說明）→ 深入探討（DAG、可續傳上傳、擴展）→ 決策收斂。不提實作名稱。
+Part B（本 demo 的實作與驗證）：元件對應、compose / AWS 架構、觸發、DAG、HLS / ABR、資料模型、實測、k6、限制。
 執行：../Messenger/.venv/bin/python build_ppt.py（或 pip install python-pptx && python build_ppt.py）
 
-壓測數字只放在下方 LOADTEST 一個地方：loadtest/README.md 有實測數字後，把 measured 改 True、填 rows 即可。
-AWS 月成本只放在 AWS_COST：infra/README.md 有估算後填字串（None = 不顯示金額）。
+壓測數字只放在下方 LOADTEST 一個地方；AWS 月成本只放在 AWS_COST（None = 不顯示金額）。
 """
 
 from pptx import Presentation
@@ -231,103 +231,565 @@ def column_cards(slide, cols, x0=Inches(0.6), y0=Inches(1.75), cw=Inches(3.9), g
                 items, size=size, gap=item_gap)
 
 
+def explain(slide, x, y, w, h, sections, size=12.5, title_size=14, fill=LIGHT, gap_after=9):
+    """說明面板：淺底卡片 + 多段（小標 + bullets）。sections = [(title, color, [items])]"""
+    card(slide, x, y, w, h, fill)
+    lines = []
+    for title, color, items in sections:
+        lines.append((title, title_size, color, True, 3))
+        for j, it in enumerate(items):
+            lines.append(("•  " + it, size, INK, False, gap_after if j == len(items) - 1 else 3))
+    textbox(slide, x + Inches(0.2), y + Inches(0.15), w - Inches(0.35), h - Inches(0.25), lines)
 
 
-# ============ Slide 1: Title ============
+def tag(slide, x, y, text, fill=AMBER, w=Inches(0.62)):
+    return box(slide, x, y, w, Inches(0.28), text, fill, WHITE, 10.5)
+
+
+# ---- HLD 共用格線：slide 5 → 7 → 9 同位置、同顏色，系統逐步長大 ----
+HC = [Inches(0.45), Inches(2.45), Inches(4.45), Inches(6.45)]
+HR = [Inches(1.95), Inches(3.6), Inches(5.25)]
+HW = Inches(1.5); HH = Inches(1.0); CLW = Inches(1.35)
+NODES = {
+    "client": (0, 0, "Client\n瀏覽器 / App", CLIENT),
+    "vs": (1, 0, "Video Service\nstateless", APP),
+    "meta": (2, 0, "Metadata DB\n（NoSQL）", DB),
+    "raw": (1, 1, "Blob storage\n原始影片", CACHE),
+    "proc": (2, 1, "Video\nProcessing", ANALYTICS),
+    "out": (3, 1, "Blob storage\nsegments +\nmanifest", CACHE),
+    "cdn": (3, 2, "CDN\n邊緣節點", CDN),
+}
+PANEL_X = Inches(8.3); PANEL_W = Inches(4.6)
+
+
+def hld(slide, keys, new=()):
+    pos = {}
+    for k in keys:
+        col, row, text, color = NODES[k]
+        if k == "client":
+            x, y, w, h = HC[0], HR[0], CLW, HR[2] + HH - HR[0]
+        else:
+            x, y, w, h = HC[col], HR[row], HW, HH
+        box(slide, x, y, w, h, text, color, WHITE, 12.5)
+        if k in new:
+            tag(slide, x + w - Inches(0.5), y - Inches(0.16), "新增")
+        pos[k] = (x, y, w, h)
+    return pos
+
+
+def rmid(p):
+    return p[0] + p[2], p[1] + p[3] / 2
+
+
+def lmid(p):
+    return p[0], p[1] + p[3] / 2
+
+
+def cl(row):
+    """client 右緣、第 row 列的中點"""
+    return HC[0] + CLW, HR[row] + HH / 2
+
+
+def h_arrow(slide, a, b, color=MUTED):
+    (x1, y1), (x2, _) = rmid(a), lmid(b)
+    arrow(slide, x1, y1, x2, y1, color=color)
+
+
+# ====================================================================================
+# Part A — 系統設計
+# ====================================================================================
+
+# ============ A1: Title ============
 s = prs.slides.add_slide(BLANK)
 bg = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, SW, SH)
 bg.fill.solid(); bg.fill.fore_color.rgb = INK; bg.line.fill.background(); bg.shadow.inherit = False
-box(s, Inches(0.9), Inches(2.0), Inches(1.5), Inches(1.5), "HLS", RED, WHITE, 32)
-textbox(s, Inches(0.9), Inches(3.7), Inches(11.8), Inches(2.5), [
-    ("Tube（YouTube-style demo）", 44, WHITE, True, 6),
-    ("System Design demo — 上傳數十 GB 的影片、轉成多畫質、在低頻寬下也能流暢播放", 20, RGBColor(0xCB, 0xD5, 0xE1), False, 10),
-    ("presigned 直傳 + multipart 續傳 · 物件儲存事件 → Temporal DAG 分段平行轉碼 · HLS ABR + CDN", 14, MUTED, False, 4),
-    ("依「Design YouTube」PDF · FastAPI + Temporal + ffmpeg + DynamoDB + MinIO / S3 + Redis + hls.js · 附 k6 壓測", 14, MUTED, False),
+logo = box(s, Inches(0.9), Inches(2.0), Inches(1.9), Inches(1.35), "", RED)
+tri = s.shapes.add_shape(MSO_SHAPE.ISOSCELES_TRIANGLE, Inches(1.62), Inches(2.37), Inches(0.62), Inches(0.62))
+tri.rotation = 90; tri.fill.solid(); tri.fill.fore_color.rgb = WHITE; tri.line.fill.background(); tri.shadow.inherit = False
+textbox(s, Inches(0.9), Inches(3.7), Inches(11.8), Inches(3.0), [
+    ("Design YouTube", 44, WHITE, True, 6),
+    ("System Design：上傳數十 GB 的影片，在低頻寬下也能流暢觀看", 22, RGBColor(0xCB, 0xD5, 0xE1), False, 18),
+    ("Part A  系統設計 — 需求 → API → High-level design（一步步長出來）→ 深入探討", 15, MUTED, False, 4),
+    ("Part B  本 demo 的實作與驗證 — 可跑的原型、端到端驗證、k6 壓測、AWS 部署", 15, MUTED, False),
 ])
 
-# ============ Slide 2: Requirements ============
+# ============ A2: Requirements ============
 s = prs.slides.add_slide(BLANK)
-header(s, "01 · REQUIREMENTS", "需求與規模")
+header(s, "PART A · 01 需求", "需求與粗估")
 column_cards(s, [
-    ("功能性 (FR)", APP, [
-        "上傳影片",
-        "串流觀看",
-        "（PDF 只要求這兩個；搜尋、留言、推薦不在範圍內）",
+    ("功能性需求", APP, [
+        "使用者可以上傳影片",
+        "使用者可以觀看（串流）影片",
+        ("不在範圍：搜尋、留言、推薦", 1),
     ]),
-    ("非功能性 (NFR)", DB, [
-        "高可用，可用性優先於一致性",
-        "單支影片可達數十 GB",
+    ("非功能性需求", DB, [
+        "高可用：可用性優先於一致性",
+        "支援大型影片：單支可達數十 GB",
         "低頻寬下也要低延遲地播放",
-        "~1M 上傳 / 日、~100M 觀看 / 日",
+        "可水平擴展：~1M 上傳 / 日、~100M 觀看 / 日",
     ]),
-    ("粗估", ANALYTICS, [
-        "上傳 ≈ 12 支 / s（平均），全部直打 S3",
-        "觀看 ≈ 1,160 次 / s（平均），尖峰數倍 → 幾乎全在 CDN 命中",
-        "metadata ≈ 365M 列 / 年 → 可水平分割的 NoSQL",
-        "實測：90s 1080p 原片 66MB → 5 種畫質共 113MB + 音軌",
+    ("粗估（back-of-envelope）", ANALYTICS, [
+        "上傳：1M / 天 ≈ 12 支/秒",
+        "觀看：100M / 天 ≈ 1,160 次/秒（平均），尖峰再乘數倍",
+        "metadata：每年 ≈ 365M 筆",
+        "讀遠多於寫（約 100 : 1）→ 觀看路徑要能被快取",
     ]),
-], body_h=Inches(3.9), size=13, item_gap=10)
-textbox(s, Inches(0.6), Inches(6.85), Inches(12.2), Inches(0.4), [
-    ("PDF 經驗法則：> 10MB、不需要 SQL 查詢 → blob storage。影片從頭到尾不進 DB，DB 只存 metadata 與 S3 key。", 12, MUTED, False)])
+], body_h=Inches(3.85), size=14, item_gap=12)
+box(s, Inches(0.6), Inches(6.45), Inches(12.15), Inches(0.62),
+    "這些數字直接決定後面的設計：365M 筆 / 年 → 可水平分割的 DB；數十 GB → 不能經過 service；低頻寬 → 多畫質 + 分段",
+    INK, WHITE, 13.5)
 
-# ============ Slide 3: Decision map ============
+# ============ A3: Entities & API ============
 s = prs.slides.add_slide(BLANK)
-header(s, "決策地圖", "三大關鍵架構決策")
+header(s, "PART A · 02 核心實體與 API", "兩個實體、兩支 API")
+textbox(s, Inches(0.6), Inches(1.6), Inches(5), Inches(0.4), [("核心實體", 15, INK, True)])
+for i, (name, color, body) in enumerate([
+    ("Video", CACHE, "影片本體：原始檔，以及處理後的多種格式 segments\n→ 大型二進位資料"),
+    ("VideoMetadata", DB, "title、description、上傳者、長度、解析度、格式、狀態、影片 / manifest 的位置\n→ 小而結構化的資料"),
+]):
+    y = Inches(2.05) + i * Inches(1.75)
+    box(s, Inches(0.6), y, Inches(1.9), Inches(1.5), name, color, WHITE, 15)
+    card(s, Inches(2.55), y, Inches(3.25), Inches(1.5))
+    textbox(s, Inches(2.7), y + Inches(0.12), Inches(3.0), Inches(1.3), [(body, 13, INK, False)],
+            anchor=MSO_ANCHOR.MIDDLE)
+textbox(s, Inches(6.2), Inches(1.6), Inches(6), Inches(0.4), [("API", 15, INK, True)])
+codebox(s, Inches(6.2), Inches(2.05), Inches(6.55), Inches(1.0),
+        "POST /videos/presign_url\n  Request: { VideoMetadata }  →  presigned_url", size=13)
+label(s, Inches(6.2), Inches(3.12), Inches(6.55),
+      "上傳：API 不帶影片本體，只拿一個上傳用的 URL（為什麼 → HLD ②）", 12.5, INK, h=Inches(0.35))
+codebox(s, Inches(6.2), Inches(3.8), Inches(6.55), Inches(1.0),
+        "GET /videos/:videoId\n  →  VideoMetadata（含 manifest URL）", size=13)
+label(s, Inches(6.2), Inches(4.87), Inches(6.55),
+      "觀看：回傳 manifest 的 URL，而不是整支影片（為什麼 → HLD ③④）", 12.5, INK, h=Inches(0.35))
+box(s, Inches(0.6), Inches(5.75), Inches(12.15), Inches(1.15),
+    "PDF 最初的直覺版本是 POST /videos/upload（請求裡直接帶影片）\n"
+    "推導完 high-level design 後改成「先跟 service 要 presigned URL」— 下面一步步說明為什麼", AMBER, WHITE, 14)
+
+# ============ A4: Terms ============
+s = prs.slides.add_slide(BLANK)
+header(s, "PART A · 03 先備名詞", "影片串流的幾個名詞")
+box(s, Inches(0.5), Inches(2.0), Inches(1.4), Inches(2.2), "原始影片\n（上傳的\n那一個檔）", CLIENT, WHITE, 12.5)
+fmt = [("1080p · 5 Mbps", GREEN), ("720p · 2.8 Mbps", GREEN), ("240p · 0.4 Mbps", AMBER)]
+for i, (nm, col) in enumerate(fmt):
+    y = Inches(2.0) + i * Inches(0.8)
+    box(s, Inches(2.4), y, Inches(1.6), Inches(0.6), nm, col, WHITE, 11.5)
+    arrow(s, Inches(1.9), Inches(3.1), Inches(2.4), y + Inches(0.3), width=1.2)
+    for j, sg in enumerate(["seg 1", "seg 2", "seg 3", "…"]):
+        box(s, Inches(4.15) + j * Inches(0.78), y, Inches(0.7), Inches(0.6), sg,
+            ANALYTICS if sg != "…" else LIGHT, WHITE if sg != "…" else MUTED, 11, bold=False)
+label(s, Inches(2.4), Inches(1.62), Inches(1.6), "多種 format", 11.5, MUTED, PP_ALIGN.CENTER)
+label(s, Inches(4.15), Inches(1.62), Inches(3.0), "每種都切成數秒一段", 11.5, MUTED, PP_ALIGN.CENTER)
+box(s, Inches(2.4), Inches(4.65), Inches(4.85), Inches(0.95),
+    "manifest（索引）\nprimary 列出各畫質 → media manifest 列出每段 URL", RED, WHITE, 12)
+arrow(s, Inches(4.8), Inches(4.65), Inches(4.8), Inches(4.2), color=RED)
+label(s, Inches(0.5), Inches(5.85), Inches(7.0),
+      "本設計用 video format 泛指 codec + container", 12.5, MUTED, h=Inches(0.35))
+explain(s, Inches(7.75), Inches(1.6), Inches(5.1), Inches(5.4), [
+    ("Codec（編解碼器）", APP, ["壓縮 / 解壓縮影像的演算法，如 H.264、MPEG-4；決定畫質與檔案大小"]),
+    ("Container（容器）", APP, ["裝影像、聲音與 metadata 的檔案格式，如 mp4、avi"]),
+    ("Bitrate（位元率）", APP, ["每秒傳輸多少 bits（kbps / Mbps）；解析度越高越大"]),
+    ("Segment（片段）", ANALYTICS, ["幾秒長、可獨立播放的小段；串流不送整支大檔"]),
+    ("Manifest（清單檔）", RED, ["文字檔，列出各 segment 的 URL，是播放器串流時的「索引」"]),
+], size=14, title_size=15.5, gap_after=14)
+
+# ============ A5: HLD 1 — what / where to store ============
+s = prs.slides.add_slide(BLANK)
+header(s, "PART A · 04 HIGH-LEVEL DESIGN ①", "上傳：要存什麼、存在哪")
+p = hld(s, ["client", "vs", "meta", "raw"])
+x1, y1 = cl(0); arrow(s, x1, y1, p["vs"][0], y1)
+label(s, x1, y1 - Inches(0.32), HC[1] - x1, "上傳", 11, MUTED, PP_ALIGN.CENTER)
+h_arrow(s, p["vs"], p["meta"], DB)
+cx_ = p["vs"][0] + HW / 2
+arrow(s, cx_, HR[0] + HH, cx_, HR[1], color=CACHE)
+label(s, cx_ + Inches(0.08), HR[0] + HH + Inches(0.17), Inches(1.9), "影片檔（數 GB）", 11, CACHE)
+box(s, HC[2], HR[1] + Inches(0.05), HC[3] + HW - HC[2], Inches(0.9),
+    "metadata：小、結構化、要查詢\n→ 放 DB", GREEN_BG, INK, 13)
+box(s, HC[1], HR[2], HC[3] + HW - HC[1], Inches(0.9),
+    "影片：大、二進位、只需整段讀寫\n→ 放 Blob storage（S3 / GCS / Azure Blob）", RED_BG, INK, 13)
+explain(s, PANEL_X, Inches(1.75), PANEL_W, Inches(5.25), [
+    ("Metadata → 可水平分割的 NoSQL", DB, [
+        "~1M 上傳 / 日 → 一年 ~365M 筆",
+        "單機 DB 撐不住 → 選可水平分割的 NoSQL（如 Cassandra / DynamoDB）",
+        "存取模式簡單：幾乎都是用 video_id 取一筆",
+    ]),
+    ("影片 → Blob storage，不放 DB", CACHE, [
+        "DB 擅長結構化查詢，不適合大型 BLOB",
+        "100MB 的 BLOB 會拖垮查詢、備份與 replication",
+        "經驗法則：> 10MB 且不需要 SQL 查詢 → blob storage",
+    ]),
+    ("還沒解決", AMBER, ["影片要怎麼「送進」blob storage？→ 下一頁"]),
+], size=13.5, title_size=15, gap_after=11)
+
+# ============ A6: HLD 2 — how to store ============
+s = prs.slides.add_slide(BLANK)
+header(s, "PART A · 04 HIGH-LEVEL DESIGN ②", "上傳：影片怎麼送進 Blob storage")
+textbox(s, Inches(0.45), Inches(1.6), Inches(7.5), Inches(0.4), [("✗  做法 A：client 傳給 service，service 再轉傳", 14.5, RED, True)])
+yA = Inches(2.1)
+box(s, Inches(0.45), yA, Inches(1.5), Inches(0.85), "Client", CLIENT, WHITE, 13)
+box(s, Inches(3.25), yA, Inches(1.8), Inches(0.85), "Video Service", APP, WHITE, 13)
+box(s, Inches(6.35), yA, Inches(1.6), Inches(0.85), "Blob storage", CACHE, WHITE, 13)
+arrow(s, Inches(1.95), yA + Inches(0.425), Inches(3.25), yA + Inches(0.425), color=RED, width=2.5)
+arrow(s, Inches(5.05), yA + Inches(0.425), Inches(6.35), yA + Inches(0.425), color=RED, width=2.5)
+label(s, Inches(1.95), yA + Inches(0.05), Inches(1.3), "數十 GB", 11, RED, PP_ALIGN.CENTER)
+label(s, Inches(5.05), yA + Inches(0.05), Inches(1.3), "再傳一次", 11, RED, PP_ALIGN.CENTER)
+label(s, Inches(0.45), yA + Inches(0.95), Inches(7.5),
+      "每支影片的 bytes 都流過 service：頻寬、記憶體、連線被占住數十分鐘", 12, RED, h=Inches(0.35))
+
+textbox(s, Inches(0.45), Inches(3.75), Inches(7.5), Inches(0.4), [("✓  做法 B：presigned URL，client 直傳（採用）", 14.5, GREEN, True)])
+yB = Inches(4.25)
+box(s, Inches(0.45), yB, Inches(1.5), Inches(2.25), "Client", CLIENT, WHITE, 13)
+box(s, Inches(3.25), yB, Inches(1.8), Inches(0.85), "Video Service", APP, WHITE, 13)
+box(s, Inches(6.35), yB, Inches(1.6), Inches(0.85), "Metadata DB", DB, WHITE, 13)
+box(s, Inches(3.25), yB + Inches(1.4), Inches(4.7), Inches(0.85), "Blob storage（S3）", CACHE, WHITE, 13)
+arrow(s, Inches(1.95), yB + Inches(0.25), Inches(3.25), yB + Inches(0.25), color=APP)
+arrow(s, Inches(3.25), yB + Inches(0.62), Inches(1.95), yB + Inches(0.62), color=APP)
+label(s, Inches(1.95), yB - Inches(0.08), Inches(1.3), "① 要上傳", 11, APP, PP_ALIGN.CENTER)
+label(s, Inches(1.95), yB + Inches(0.64), Inches(1.3), "② 簽好的 URL", 11, APP, PP_ALIGN.CENTER)
+arrow(s, Inches(5.05), yB + Inches(0.425), Inches(6.35), yB + Inches(0.425), color=DB)
+label(s, Inches(5.05), yB + Inches(0.05), Inches(1.3), "建立紀錄", 11, DB, PP_ALIGN.CENTER)
+arrow(s, Inches(1.95), yB + Inches(1.825), Inches(3.25), yB + Inches(1.825), color=GREEN, width=2.5)
+label(s, Inches(1.95), yB + Inches(1.45), Inches(1.3), "③ 直接 PUT", 11, GREEN, PP_ALIGN.CENTER)
+explain(s, PANEL_X, Inches(1.75), PANEL_W, Inches(5.25), [
+    ("Presigned URL 是什麼", APP, [
+        "server 用自己的雲端憑證，替「某一個物件、某個操作、限定時間」簽好的網址",
+        "client 拿著它就能直接對 S3 上傳 / 下載，不需要帳號或金鑰",
+    ]),
+    ("為什麼直傳", GREEN, [
+        "影片 bytes 不經過 service：頻寬與長連線都交給 S3",
+        "service 只發 URL、寫 metadata → 保持 stateless、好擴展",
+        "S3 本身就為大量上傳而設計",
+    ]),
+    ("數十 GB 一次傳不完？", AMBER, ["切成 chunk 用 multipart upload，中斷可續傳 → 深入 2"]),
+], size=13.5, title_size=15, gap_after=11)
+
+# ============ A7: HLD 3 — watching needs post-processing ============
+s = prs.slides.add_slide(BLANK)
+header(s, "PART A · 04 HIGH-LEVEL DESIGN ③", "觀看：不能下載整支 → 上傳後要做後處理")
+p = hld(s, ["client", "vs", "meta", "raw", "proc", "out"], new=("proc", "out"))
+x1, y1 = cl(0); arrow(s, x1, y1, p["vs"][0], y1)
+h_arrow(s, p["vs"], p["meta"], DB)
+x1, y1 = cl(1); arrow(s, x1, y1, p["raw"][0], y1, color=GREEN, width=2.25)
+label(s, x1, y1 - Inches(0.32), HC[1] - x1, "直傳", 11, GREEN, PP_ALIGN.CENTER)
+h_arrow(s, p["raw"], p["proc"], ANALYTICS)
+h_arrow(s, p["proc"], p["out"], ANALYTICS)
+pcx = p["proc"][0] + HW / 2
+arrow(s, pcx, HR[1], pcx, HR[0] + HH, color=DB)
+label(s, pcx + Inches(0.08), HR[0] + HH + Inches(0.17), Inches(1.4), "更新狀態", 11, DB)
+label(s, HC[1], HR[1] + HH + Inches(0.06), Inches(3.4), "上傳完成 → 觸發處理", 11, ANALYTICS)
+flow(s, [
+    ("切成 segments", "", ANALYTICS),
+    ("轉成多種 formats", "", ANALYTICS),
+    ("產生 manifest", "", RED),
+], HC[1], HR[2] + Inches(0.15), Inches(1.6), Inches(0.7), Inches(0.4), size=12)
+explain(s, PANEL_X, Inches(1.75), PANEL_W, Inches(5.25), [
+    ("為什麼不能直接給原檔", RED, [
+        "下載整支 = 離線下載，不是串流：要等很久才能開始看",
+        "原檔可能是任何 codec / 解析度，不一定每台裝置都能播",
+        "原檔數 GB，手機網路下根本抓不動",
+    ]),
+    ("所以上傳完成後觸發後處理", ANALYTICS, [
+        "切成數秒一段的 segments → 可以邊抓邊播",
+        "轉碼成多種 formats（解析度 / bitrate）→ 不同裝置與網路都能播",
+        "產生 manifest，把結果寫到另一個 blob 位置",
+    ]),
+    ("處理是非同步的", AMBER, ["上傳 API 立刻返回；處理完才把 metadata 標為可播放"]),
+], size=13.5, title_size=15, gap_after=11)
+
+# ============ A8: HLD 4 — ABR ============
+s = prs.slides.add_slide(BLANK)
+header(s, "PART A · 04 HIGH-LEVEL DESIGN ④", "自適應位元率串流（Adaptive Bitrate）")
+flow(s, [
+    ("① metadata", "manifest URL", APP),
+    ("② manifest", "列出各畫質", RED),
+    ("③ 選畫質", "依網路 / 設定", AMBER),
+    ("④ 邊播邊抓", "持續抓下一段", ANALYTICS),
+    ("⑤ 量網速", "隨時換畫質", GREEN),
+], Inches(0.45), Inches(1.75), Inches(1.36), Inches(1.05), Inches(0.19), size=11.5)
+label(s, Inches(0.45), Inches(3.15), Inches(7.5), "每個 segment 下載的畫質（示意）", 12.5, INK)
+qual = [1080, 1080, 720, 480, 360, 240, 240, 360, 720, 1080]
+hmap = {1080: 1.9, 720: 1.45, 480: 1.05, 360: 0.8, 240: 0.6}
+cmap = {1080: GREEN, 720: GREEN, 480: AMBER, 360: AMBER, 240: RED}
+base = Inches(5.75); bx0 = Inches(0.75); bw = Inches(0.66); bg_ = Inches(0.08)
+for i, q in enumerate(qual):
+    hh = Inches(hmap[q])
+    box(s, bx0 + i * (bw + bg_), base - hh, bw, hh, f"{q}", cmap[q], WHITE, 11)
+line(s, Inches(0.6), base, bx0 + 10 * (bw + bg_), base, color=INK, width=1.25)
+for t, a, b_, col in (("頻寬充足", 0, 2, GREEN_BG), ("網路變差 → 改抓低畫質", 2, 6, RED_BG), ("恢復 → 升回", 6, 10, GREEN_BG)):
+    x = bx0 + a * (bw + bg_)
+    box(s, x, base + Inches(0.1), (b_ - a) * (bw + bg_) - bg_, Inches(0.42), t, col, INK, 12, bold=False)
+label(s, Inches(0.45), Inches(6.45), Inches(7.6), "畫質掉了但沒有停下來轉圈 → 播放不中斷", 12.5, INK, h=Inches(0.35))
+explain(s, PANEL_X, Inches(1.75), PANEL_W, Inches(5.25), [
+    ("Client 變成主動的一環", APP, [
+        "server 不必知道每個使用者的網速：client 自己量、自己挑",
+        "每抓完一段就更新頻寬估計，下一段可以換畫質",
+    ]),
+    ("為什麼值得這麼複雜", GREEN, [
+        "低頻寬也能低延遲起播：先抓小的、低畫質的段",
+        "網路波動時降畫質，而不是卡住",
+    ]),
+    ("依賴前面的決策", AMBER, [
+        "影片已分段 + 已轉成多種 formats + 有 manifest",
+        "業界標準協定：HLS / DASH",
+    ]),
+], size=13.5, title_size=15, gap_after=11)
+
+# ============ A9: HLD full picture ============
+s = prs.slides.add_slide(BLANK)
+header(s, "PART A · 04 HIGH-LEVEL DESIGN 全貌", "加上 CDN：完整的 high-level design")
+p = hld(s, ["client", "vs", "meta", "raw", "proc", "out", "cdn"], new=("cdn",))
+x1, y1 = cl(0); arrow(s, x1, y1, p["vs"][0], y1, color=APP)
+label(s, x1, y1 - Inches(0.32), HC[1] - x1, "①④", 11.5, APP, PP_ALIGN.CENTER)
+h_arrow(s, p["vs"], p["meta"], DB)
+x1, y1 = cl(1); arrow(s, x1, y1, p["raw"][0], y1, color=GREEN, width=2.25)
+label(s, x1, y1 - Inches(0.32), HC[1] - x1, "②", 11.5, GREEN, PP_ALIGN.CENTER)
+h_arrow(s, p["raw"], p["proc"], ANALYTICS)
+h_arrow(s, p["proc"], p["out"], ANALYTICS)
+label(s, HC[1] + HW, HR[1] + Inches(0.12), HC[2] - HC[1] - HW, "③", 11.5, ANALYTICS, PP_ALIGN.CENTER)
+pcx = p["proc"][0] + HW / 2
+arrow(s, pcx, HR[1], pcx, HR[0] + HH, color=DB)
+ocx = p["out"][0] + HW / 2
+arrow(s, ocx, HR[1] + HH, ocx, HR[2], color=CDN)
+label(s, ocx + Inches(0.08), HR[1] + HH + Inches(0.17), Inches(0.9), "回源", 11, CDN)
+x1, y1 = cl(2); arrow(s, p["cdn"][0], y1, x1, y1, color=CDN, width=2.25)
+label(s, x1, y1 - Inches(0.34), p["cdn"][0] - x1, "⑤ manifest + segments（就近）", 11.5, CDN, PP_ALIGN.CENTER)
+explain(s, PANEL_X, Inches(1.75), PANEL_W, Inches(5.25), [
+    ("資料怎麼流", INK, [
+        "① 上傳請求：建 metadata、拿 presigned URL",
+        "② 影片直傳 Blob storage，不經過 service",
+        "③ 上傳完成觸發後處理：切段 + 多格式轉碼 + manifest，完成後更新 metadata",
+        "④ 觀看：取 metadata，拿到 manifest URL",
+        "⑤ 播放器經 CDN 逐段抓，依網速換畫質",
+    ]),
+    ("為什麼加 CDN", CDN, [
+        "離資料中心遠的使用者起播慢、串流不穩",
+        "segment 是靜態檔 → 非常適合在邊緣快取",
+    ]),
+    ("關鍵", AMBER, ["影片 bytes 上傳、觀看都不經過 Video Service → 它只處理小請求，容易擴展"]),
+], size=13.5, title_size=15, gap_after=12)
+
+# ============ A10: Deep dive 1 — DAG ============
+s = prs.slides.add_slide(BLANK)
+header(s, "PART A · 05 深入 1", "後處理 pipeline 是一張 DAG")
+dy = Inches(1.75)
+box(s, Inches(0.5), dy + Inches(0.45), Inches(1.25), Inches(1.15), "原始影片", CLIENT, WHITE, 12.5)
+arrow(s, Inches(1.75), dy + Inches(1.02), Inches(2.1), dy + Inches(1.02))
+box(s, Inches(2.1), dy + Inches(0.45), Inches(1.25), Inches(1.15), "切段", ANALYTICS, WHITE, 12.5)
+gx = Inches(3.8); gl = Inches(1.05); cx0 = gx + gl + Inches(0.08); cwd = Inches(0.78); cgp = Inches(0.07)
+rowsg = [("1080p", APP), ("720p", APP), ("240p", APP), ("音訊", DB)]
+for i, (nm, col) in enumerate(rowsg):
+    yy = dy + i * Inches(0.5)
+    box(s, gx, yy, gl, Inches(0.42), nm, col, WHITE, 11)
+    if nm == "音訊":
+        box(s, cx0, yy, 4 * (cwd + cgp) - cgp, Inches(0.42), "整條一次轉", DB, WHITE, 11, bold=False)
+    else:
+        for j, sg in enumerate(["seg 1", "seg 2", "seg 3", "…"]):
+            box(s, cx0 + j * (cwd + cgp), yy, cwd, Inches(0.42), sg,
+                ANALYTICS if sg != "…" else LIGHT, WHITE if sg != "…" else MUTED, 11, bold=False)
+arrow(s, Inches(3.35), dy + Inches(1.02), gx, dy + Inches(1.02))
+gend = cx0 + 4 * (cwd + cgp) - cgp
+arrow(s, gend, dy + Inches(1.02), Inches(9.05), dy + Inches(1.02))
+box(s, Inches(9.05), dy + Inches(0.45), Inches(1.6), Inches(1.15), "產生\nmanifest", RED, WHITE, 12.5)
+arrow(s, Inches(10.65), dy + Inches(1.02), Inches(11.0), dy + Inches(1.02))
+box(s, Inches(11.0), dy + Inches(0.45), Inches(1.75), Inches(1.15), "標記完成\n（可播放）", GREEN, WHITE, 12.5)
+label(s, gx, dy + Inches(2.0), gend - gx, "每段 × 每格式彼此獨立 → 平行（fan-out）", 11.5, ANALYTICS, PP_ALIGN.CENTER)
+label(s, gend - Inches(0.1), dy + Inches(0.6), Inches(1.0), "全完成", 10.5, MUTED, PP_ALIGN.CENTER)
+column_cards(s, [
+    ("為什麼是 DAG", APP, [
+        "步驟有先後：先切段才能轉碼，全部轉完才能產 manifest",
+        "相依只往一個方向、沒有環",
+        "同一層彼此獨立 → 可以平行",
+    ]),
+    ("為什麼要編排工具", AMBER, [
+        "如 Temporal：某段失敗只重試那段",
+        "worker 掛掉 → 任務自動重排到別台",
+        "進度 durable：重啟後從中斷處繼續",
+        "自寫 queue + DB 排程也行，但重試 / 逾時 / 狀態都得自己做",
+    ]),
+    ("分段轉碼的取捨", DB, [
+        "整支一次轉：最簡單，但 1 小時影片 = 一個跑數十分鐘、無法分散的任務",
+        "分段：每個任務幾秒，加機器就變快",
+        "代價：每段參數一致、段首是 keyframe；音訊分段編會有接縫雜音 → 整條另外轉",
+    ]),
+], y0=Inches(4.2), head_h=Inches(0.5), body_h=Inches(2.25), size=13, head_size=14.5, item_gap=5)
+
+# ============ A11: Deep dive 2 — resumable upload ============
+s = prs.slides.add_slide(BLANK)
+header(s, "PART A · 05 深入 2", "可續傳上傳：multipart upload + server 記錄 chunk 狀態")
+lx = {"c": Inches(1.2), "a": Inches(4.25), "s": Inches(7.25)}
+for k, name, col in (("c", "Client", CLIENT), ("a", "Video Service", APP), ("s", "Blob storage（S3）", CACHE)):
+    box(s, lx[k] - Inches(0.95), Inches(1.6), Inches(1.9), Inches(0.45), name, col, WHITE, 12.5)
+    line(s, lx[k], Inches(2.05), lx[k], Inches(7.05), color=RGBColor(0xCB, 0xD5, 0xE1), width=1.5)
+msgs = [
+    ("c", "a", "① 要上傳（metadata、大小）", APP),
+    ("a", "s", "CreateMultipartUpload", CACHE),
+    ("s", "a", "UploadId", MUTED),
+    ("a", "c", "每個 part 的 presigned URL", MUTED),
+    ("c", "s", "② PUT part n（可平行）", CACHE),
+    ("s", "c", "ETag", MUTED),
+    ("c", "a", "③ 回報 part n 的 ETag", APP),
+    ("a", "s", "ListParts 比對 → 記錄", CACHE),
+    None,
+    ("c", "a", "④ 全部傳完", APP),
+    ("a", "s", "CompleteMultipartUpload", CACHE),
+]
+my = Inches(2.5); step = Inches(0.4); extra = 0
+for i, m in enumerate(msgs):
+    yy = my + i * step + extra
+    if m is None:
+        extra = Inches(0.15)
+        box(s, Inches(0.45), yy - Inches(0.2), Inches(7.55), Inches(0.36),
+            "…中斷 → 重新取得 metadata → 跳過已完成的 part…", AMBER_BG, AMBER, 11.5)
+        continue
+    f, t, txt, col = m
+    arrow(s, lx[f], yy, lx[t], yy, color=col, width=1.5)
+    if (f, t) in (("c", "s"), ("s", "c")):
+        x1, x2 = lx["c"], lx["a"]
+    else:
+        x1, x2 = min(lx[f], lx[t]), max(lx[f], lx[t])
+    label(s, x1, yy - Inches(0.3), x2 - x1, txt, 11, col, PP_ALIGN.CENTER)
+explain(s, PANEL_X, Inches(1.6), PANEL_W, Inches(5.45), [
+    ("server 記錄每個 chunk 的狀態", DB, [
+        "part 編號、ETag、大小 → 存進 metadata",
+        "ETag：S3 為每個 part 產生的指紋（類似 checksum）",
+        "以 ListParts 驗過的為準：client 回報不可信",
+    ]),
+    ("中斷之後", AMBER, [
+        "重新取得 VideoMetadata → 找出已完成的 chunk → 跳過，只傳剩下的",
+        "狀態在 server，所以換頁面、換裝置都能續傳",
+    ]),
+    ("完成時", GREEN, [
+        "用 server 記錄的 (partNumber, ETag) 呼叫 Complete → S3 組成最終物件",
+        "更新 metadata 的最終位置",
+    ]),
+], size=13, title_size=14.5, gap_after=12)
+
+# ============ A12: Deep dive 3 — scale ============
+s = prs.slides.add_slide(BLANK)
+header(s, "PART A · 05 深入 3", "擴展：每個元件怎麼撐 1M 上傳 / 100M 觀看")
+
+
+def stack(slide, x, y, w, h, text, color, n=3, size=12):
+    off = Inches(0.08)
+    for k in range(n - 1, 0, -1):
+        box(slide, x + off * k, y - off * k, w, h, "", color)
+    return box(slide, x, y, w, h, text, color, WHITE, size)
+
+
+ra, rb, rc = Inches(2.05), Inches(3.75), Inches(5.45); rh3 = Inches(0.95)
+for yy, t, col in ((ra, "① API 與 metadata", APP), (rb, "② 後處理", ANALYTICS), (rc, "③ 觀看", CDN)):
+    label(s, Inches(0.45), yy - Inches(0.42), Inches(4), t, 12.5, col)
+box(s, Inches(0.45), ra, Inches(0.95), rh3, "Client", CLIENT, WHITE, 12)
+box(s, Inches(1.75), ra, Inches(0.75), rh3, "LB", GATEWAY, WHITE, 12)
+stack(s, Inches(2.85), ra, Inches(1.35), rh3, "Video\nService ×N", APP)
+box(s, Inches(4.75), ra, Inches(1.1), rh3, "Cache\nhot keys", RED, WHITE, 12)
+stack(s, Inches(6.25), ra, Inches(1.55), rh3, "Metadata\n依 video_id 分片", DB, size=11.5)
+arrow(s, Inches(1.4), ra + rh3 / 2, Inches(1.75), ra + rh3 / 2)
+arrow(s, Inches(2.5), ra + rh3 / 2, Inches(2.85), ra + rh3 / 2)
+arrow(s, Inches(4.2), ra + rh3 / 2, Inches(4.75), ra + rh3 / 2)
+arrow(s, Inches(5.85), ra + rh3 / 2, Inches(6.25), ra + rh3 / 2)
+box(s, Inches(0.45), rb, Inches(1.3), rh3, "Blob\n原始影片", CACHE, WHITE, 12)
+box(s, Inches(2.15), rb, Inches(1.6), rh3, "Queue\n吸收上傳尖峰", AMBER, WHITE, 12)
+stack(s, Inches(4.15), rb, Inches(1.6), rh3, "Workers ×N\n依 queue 擴縮", ANALYTICS, size=11.5)
+box(s, Inches(6.25), rb, Inches(1.55), rh3, "Blob\nsegments", CACHE, WHITE, 12)
+arrow(s, Inches(1.75), rb + rh3 / 2, Inches(2.15), rb + rh3 / 2)
+arrow(s, Inches(3.75), rb + rh3 / 2, Inches(4.15), rb + rh3 / 2)
+arrow(s, Inches(5.75), rb + rh3 / 2, Inches(6.25), rb + rh3 / 2)
+box(s, Inches(0.45), rc, Inches(1.3), rh3, "遠方的\n使用者", CLIENT, WHITE, 12)
+box(s, Inches(2.6), rc, Inches(1.8), rh3, "CDN 邊緣節點\n（就近）", CDN, WHITE, 12)
+box(s, Inches(6.25), rc, Inches(1.55), rh3, "Blob\n（origin）", CACHE, WHITE, 12)
+arrow(s, Inches(1.75), rc + Inches(0.3), Inches(2.6), rc + Inches(0.3))
+arrow(s, Inches(2.6), rc + Inches(0.65), Inches(1.75), rc + Inches(0.65), color=GREEN)
+label(s, Inches(1.75), rc + Inches(0.67), Inches(0.85), "HIT", 11, GREEN, PP_ALIGN.CENTER)
+arrow(s, Inches(4.4), rc + Inches(0.3), Inches(6.25), rc + Inches(0.3), color=CDN)
+arrow(s, Inches(6.25), rc + Inches(0.65), Inches(4.4), rc + Inches(0.65), color=CDN)
+label(s, Inches(4.4), rc + Inches(0.67), Inches(1.85), "MISS：回源、快取", 11, CDN, PP_ALIGN.CENTER)
+explain(s, PANEL_X, Inches(1.6), PANEL_W, Inches(5.45), [
+    ("Video Service", APP, ["stateless（只發 URL、查 metadata）→ LB 後面水平加機器"]),
+    ("Video Metadata", DB, [
+        "NoSQL，以 video_id 當 partition key → 平均分散",
+        "熱門影片（hot key）：加 replica 或在 DB 前加 cache",
+    ]),
+    ("Video Processing", ANALYTICS, [
+        "內部 queue 吸收上傳高峰",
+        "queue 中的 job 數 = auto-scaling 指標",
+    ]),
+    ("Blob storage + CDN", CDN, [
+        "S3 本身可擴展、支援多區域，但離資料中心遠的人仍然慢",
+        "CDN 就近回應；沒快取才回源拉取再快取",
+    ]),
+], size=13, title_size=14.5, gap_after=10)
+
+# ============ A13: Decision summary ============
+s = prs.slides.add_slide(BLANK)
+header(s, "PART A · 06 收斂", "三大設計決策與取捨")
 cards = [
-    ("① 數十 GB 怎麼上傳", APP, "presigned URL 直傳\n+ S3 multipart（8MB part）", [
-        "server 只發 URL、ListParts 驗 ETag",
-        "每個 part 的狀態記在 parts 表",
-        "斷線 / 換裝置 → 從 server 記錄續傳",
-        "替代：經過 service 轉傳（PDF 否定：頻寬與連線卡在 service）",
+    ("① 數十 GB 怎麼上傳", APP, "presigned URL 直傳\n+ multipart 可續傳", [
+        "service 只發 URL、驗證並記錄每個 chunk",
+        "斷線 / 換裝置 → 依 server 記錄續傳",
+        "✗ 經過 service 轉傳：頻寬與連線卡在 service",
+        "取捨：client 邏輯變多（切 chunk、回報 ETag）",
     ]),
-    ("② 怎麼變成可串流格式", DB, "Temporal 編排的 DAG\n每段 × 每畫質平行轉碼", [
-        "probe → N×R transcode（fan-out）",
-        "→ 每畫質 package fMP4（fan-in）",
-        "→ master manifest → READY",
-        "替代：單一 ffmpeg 全畫質（不能平行）、自寫 queue + DB 排程、MediaConvert",
+    ("② 怎麼變成可串流格式", ANALYTICS, "DAG 後處理\n每段 × 每格式平行", [
+        "切段 → 平行轉碼 → manifest → 完成",
+        "編排工具負責重試、重排、durable 進度",
+        "✗ 整支一次轉：不能平行、失敗整支重來",
+        "取捨：段落參數要一致、音訊另外處理",
     ]),
-    ("③ 低頻寬 + 1 億次 / 日", CACHE, "HLS 自適應位元率\n+ CDN + Redis", [
-        "240p～1080p 五種畫質、4s segment",
-        "播放器依量到的頻寬切換",
-        "segment immutable → CDN 快取 1 年",
-        "替代：漸進式下載整支 mp4（不能隨網路調整畫質）",
+    ("③ 低頻寬 + 1 億次觀看 / 日", CDN, "自適應位元率串流\n+ CDN + cache", [
+        "多畫質 + manifest，播放器依網速切換",
+        "segment 是靜態檔 → CDN 就近快取",
+        "✗ 漸進式下載整支：不能隨網路調畫質",
+        "取捨：儲存多份格式、處理成本變高",
     ]),
 ]
 cw = Inches(3.9); gp = Inches(0.3); x0 = Inches(0.5); y = Inches(1.75)
 for i, (title, color, choice, items) in enumerate(cards):
     x = x0 + i * (cw + gp)
     box(s, x, y, cw, Inches(0.6), title, color, WHITE, 15)
-    box(s, x, y + Inches(0.68), cw, Inches(0.75), choice, GREEN, WHITE, 12)
-    card(s, x, y + Inches(1.52), cw, Inches(3.1))
-    bullets(s, x + Inches(0.2), y + Inches(1.68), cw - Inches(0.4), Inches(2.8), items, size=12, gap=8)
+    box(s, x, y + Inches(0.68), cw, Inches(0.8), choice, GREEN, WHITE, 13)
+    card(s, x, y + Inches(1.57), cw, Inches(3.0))
+    bullets(s, x + Inches(0.2), y + Inches(1.72), cw - Inches(0.4), Inches(2.8), items, size=13.5, gap=11)
     if i < 2:
         arrow(s, x + cw, y + Inches(0.3), x + cw + gp, y + Inches(0.3))
-textbox(s, Inches(0.5), Inches(6.45), Inches(12.3), Inches(0.8), [
-    ("配套：上傳完成由物件儲存事件觸發（不是 api 直接啟動）· workflow id = video_id 冪等 · 觀看數 Redis INCR、每 5s 批次寫回 DynamoDB。", 13, MUTED, False)])
+box(s, Inches(0.5), Inches(6.5), Inches(12.3), Inches(0.6),
+    "貫穿全部：service 保持 stateless、可用性優先於一致性（觀看數、快取可以晚幾秒）", INK, WHITE, 13.5)
 
-# ============ Slide 4: API ============
+# ====================================================================================
+# Part B — 本 demo 的實作與驗證
+# ====================================================================================
+
+# ============ B0: Section divider ============
 s = prs.slides.add_slide(BLANK)
-header(s, "02 · API", "API：service 只發 URL，影片 bytes 不經過 service")
+bg = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, SW, SH)
+bg.fill.solid(); bg.fill.fore_color.rgb = INK; bg.line.fill.background(); bg.shadow.inherit = False
+box(s, Inches(0.9), Inches(2.3), Inches(1.6), Inches(0.6), "PART B", ACCENT, WHITE, 18)
+textbox(s, Inches(0.9), Inches(3.1), Inches(11.8), Inches(3.0), [
+    ("本 demo 的實作與驗證", 40, WHITE, True, 10),
+    ("把 Part A 的每個元件換成能跑的東西：docker compose 一鍵啟動、AWS 用 Terraform 部署", 18, RGBColor(0xCB, 0xD5, 0xE1), False, 8),
+    ("FastAPI · DynamoDB · MinIO / S3 · Temporal + ffmpeg · HLS + hls.js · nginx / CloudFront · Redis · k6", 14, MUTED, False),
+])
+
+# ============ B1: Mapping ============
+s = prs.slides.add_slide(BLANK)
+header(s, "PART B · 實作對應", "HLD 的每個元件在 demo 裡用什麼實現")
 rows = [
-    ("Method · Path", "說明"),
-    ("POST /v1/videos", "建 metadata（UPLOADING）+ CreateMultipartUpload（唯一打 S3 的一步）→ {video_id, upload_id, part_size, total_parts}"),
-    ("POST /v1/videos/{id}/parts/presign", "{part_numbers} → 每個 part 的 presigned UploadPart URL（本地計算簽章、不打 S3；一次 ≤ 100 個）"),
-    ("PUT presigned URL（直打 S3 / MinIO）", "client 上傳 part，從回應 header 讀 ETag"),
-    ("POST /v1/videos/{id}/parts", "{parts:[{part_number, etag, size}]} → server ListParts 比對 ETag → 寫 parts 表；回 verified / rejected"),
-    ("GET /v1/videos/{id}/upload", "續傳用：已驗證的 part 清單"),
-    ("POST /v1/videos/{id}/complete · /abort", "每個 part 都有記錄、總大小相符 → CompleteMultipartUpload（用 server 記錄的 ETag）→ UPLOADED"),
-    ("GET /v1/videos/{id}", "PDF 的 GET /videos/:videoId：metadata（Redis cache-aside）+ manifest_url（CDN 路徑），不是整支影片"),
-    ("GET /v1/videos · POST /{id}/view", "首頁最新影片（GSI by_created）· 觀看數 +1（Redis INCR）"),
-    ("GET /v1/videos/{id}/tasks", "DAG 每個節點的狀態 + workflow 的 progress query"),
-    ("GET /v/{id}/master.m3u8 · …/seg_00000.m4s", "HLS manifest / init.mp4 / segment：走 CDN，不經過 service"),
+    ("HLD 元件", "本 demo（docker compose）", "AWS（Terraform）"),
+    ("Client", "瀏覽器 + hls.js（Safari 原生 HLS）", "同左，經 CloudFront"),
+    ("Video Service", "FastAPI api ×2（nginx 後面，stateless）", "api ASG + ALB"),
+    ("Metadata DB（NoSQL）", "DynamoDB Local", "DynamoDB on-demand"),
+    ("Cache（hot key）", "Redis：metadata cache-aside、觀看數計數", "ElastiCache Redis"),
+    ("Blob storage", "MinIO（S3 API）：raw / media 兩個 bucket", "S3（raw 私有、media 只給 CDN 讀）"),
+    ("上傳完成 → 觸發處理", "MinIO bucket notification → webhook", "S3 → EventBridge → SQS"),
+    ("Video Processing + 編排", "Temporal + ffmpeg worker ×2", "Temporal（EC2 + RDS）· worker ASG"),
+    ("CDN", "nginx proxy_cache", "CloudFront + OAC"),
 ]
-table(s, rows, Inches(0.6), Inches(1.55), Inches(12.15), Inches(4.7), [3.9, 8.25], size=11, head_size=12)
-box(s, Inches(0.6), Inches(6.45), Inches(12.15), Inches(0.65),
-    "PDF 原本的 POST /videos/upload 在 HLD 改成「跟 service 要 presigned URL」；complete 不啟動處理 — 處理由物件儲存事件觸發", AMBER, WHITE, 13)
+table(s, rows, Inches(0.6), Inches(1.55), Inches(12.15), Inches(4.4), [3.2, 4.75, 4.2], size=12.5, head_size=13)
+box(s, Inches(0.6), Inches(6.25), Inches(12.15), Inches(0.75),
+    "同一個 image、同一套 code path，只換 env；api / trigger / worker 是同一個 image 的三個 ROLE", APP, WHITE, 13.5)
 
-# ============ Slide 5: High-level architecture ============
+# ============ B2: compose architecture ============
 s = prs.slides.add_slide(BLANK)
-header(s, "03 · HIGH-LEVEL ARCHITECTURE", "整體架構（docker compose）")
+header(s, "PART B · COMPOSE", "demo 架構（docker compose）")
 cx = [Inches(0.4 + 2.15 * i) for i in range(6)]
 cwid = Inches(1.8); bh = Inches(0.85)
 yA = Inches(1.75); yB = Inches(2.95); yC = Inches(4.2)
@@ -366,88 +828,36 @@ bullets(s, Inches(0.5), Inches(5.4), Inches(12.4), Inches(1.9), [
     "api / trigger / worker 是同一個 image 的三個 ROLE；ROLE=all 時三個角色同一個 process（本機開發）",
 ], size=12, gap=4)
 
-# ============ Slide 6: Streaming terms ============
+# ============ B3: Upload implementation ============
 s = prs.slides.add_slide(BLANK)
-header(s, "04 · STREAMING 名詞", "串流名詞速查：從 codec 到 segment")
+header(s, "PART B · 上傳", "上傳的實際 API 與續傳實測")
 rows = [
-    ("名詞", "是什麼", "本 demo 的選擇"),
-    ("codec", "壓縮 / 解壓縮影像與聲音的演算法（決定畫質 vs 檔案大小）", "H.264（libx264 veryfast, main profile）+ AAC 128k"),
-    ("container", "把影像、聲音、metadata 裝在一起的檔案格式", "fMP4（init.mp4 + seg_xxxxx.m4s）— 與 DASH 共用（CMAF）"),
-    ("bitrate", "每秒多少 bits；解析度與 codec 決定能壓到多小", "240p 400k · 360p 800k · 480p 1.4M · 720p 2.8M · 1080p 5M"),
-    ("manifest", "primary（master）列出所有畫質；media manifest 列出某畫質的每個 segment", "master.m3u8 + {rendition}/index.m3u8 + audio/index.m3u8"),
-    ("segment", "幾秒長、可獨立解碼的片段（從 keyframe 開始）", "4s；GOP 2s、開頭強制 IDR"),
-    ("ABR", "播放器依頻寬逐段挑畫質（adaptive bitrate streaming）", "HLS + hls.js（Safari 原生 HLS）"),
+    ("Method · Path", "做什麼（對應深入 2 的步驟）"),
+    ("POST /v1/videos", "建 metadata（UPLOADING）+ CreateMultipartUpload → video_id, upload_id, part_size 8MB"),
+    ("POST /v1/videos/{id}/parts/presign", "每個 part 的 presigned UploadPart URL（本地簽章、不打 S3）"),
+    ("PUT presigned URL", "瀏覽器 File.slice、4 路平行直傳 MinIO / S3，讀回應的 ETag"),
+    ("POST /v1/videos/{id}/parts", "回報 ETag → server ListParts 比對 → 寫 parts 表"),
+    ("GET /v1/videos/{id}/upload", "續傳用：server 已驗證的 part 清單"),
+    ("POST /v1/videos/{id}/complete", "用 server 記錄的 ETag 呼叫 CompleteMultipartUpload → UPLOADED（不在這裡啟動處理）"),
+    ("GET /v1/videos/{id}", "metadata（Redis cache-aside）+ manifest_url（CDN 路徑）"),
 ]
-table(s, rows, Inches(0.6), Inches(1.6), Inches(12.15), Inches(4.2), [1.7, 5.6, 4.85], size=12, head_size=13)
-box(s, Inches(0.6), Inches(6.1), Inches(12.15), Inches(0.9),
-    "畫質梯只產生 ≤ 原片高度的畫質（不放大）\nDEBUG_OVERLAY=1 時把畫質名稱燒進畫面 → demo 時看得出 ABR 切換", APP, WHITE, 13)
-
-# ============ Slide 7: Upload sequence ============
-s = prs.slides.add_slide(BLANK)
-header(s, "05 · UPLOAD", "上傳序列：presign + S3 multipart")
-lx = {"c": Inches(1.4), "a": Inches(6.45), "s": Inches(11.5), "t": Inches(12.95)}
-for k, name, col in (("c", "client（瀏覽器）", CLIENT), ("a", "Video Service（api）", APP), ("s", "S3 / MinIO", CACHE)):
-    box(s, lx[k] - Inches(1.0), Inches(1.55), Inches(2.0), Inches(0.5), name, col, WHITE, 12.5)
-    line(s, lx[k], Inches(2.05), lx[k], Inches(6.95), color=RGBColor(0xCB, 0xD5, 0xE1), width=1.5)
-msgs = [
-    ("c", "a", "① POST /v1/videos {title, filename, size}", APP),
-    ("a", "s", "② CreateMultipartUpload", CACHE),
-    ("s", "a", "UploadId", MUTED),
-    ("a", "c", "{video_id, upload_id, part_size = 8MB, total_parts}", MUTED),
-    ("c", "a", "③ POST parts/presign {part_numbers} → URLs（本地簽章、不打 S3）", APP),
-    ("c", "s", "④ PUT part n（4 路平行、File.slice）→ 回應 header ETag", CACHE),
-    ("c", "a", "⑤ POST parts {part_number, etag, size}", APP),
-    ("a", "s", "ListParts → 比對 ETag → parts 表", CACHE),
-    ("c", "a", "⑥ POST complete", APP),
-    ("a", "s", "CompleteMultipartUpload（server 記錄的 ETag）", CACHE),
-    ("s", "t", "", ANALYTICS),
-]
-my = Inches(2.5); step = Inches(0.42)
-for i, (f, t, txt, col) in enumerate(msgs):
-    yy = my + i * step
-    arrow(s, lx[f], yy, lx[t], yy, color=col, width=1.5)
-    if txt:
-        x1, x2 = min(lx[f], lx[t]), max(lx[f], lx[t])
-        label(s, x1, yy - Inches(0.3), x2 - x1, txt, 10.5, col if col != MUTED else MUTED, PP_ALIGN.CENTER)
-label(s, Inches(9.6), my + 10 * step - Inches(0.3), Inches(3.5), "ObjectCreated 事件 → trigger", 10.5, ANALYTICS, PP_ALIGN.RIGHT)
-label(s, Inches(0.6), Inches(7.0), Inches(12.2),
-      "part ≥ 5MB（最後一個除外）、最多 10,000 個 → 超過時自動放大 part（上限 MAX_UPLOAD_GB=50 可調）· presigned URL 1 小時，過期（403）就重新 presign 那個 part", 10.5)
-
-# ============ Slide 8: Resumable upload ============
-s = prs.slides.add_slide(BLANK)
-header(s, "05 · RESUMABLE", "可續傳：續傳靠 server 記錄，不靠 client")
-textbox(s, Inches(0.6), Inches(1.6), Inches(12.2), Inches(0.4),
-        [("實測（smoke，90s 1080p，66MB，8 個 part）", 14, INK, True)])
-px = Inches(0.6); pw = Inches(0.9); pg = Inches(0.1); py = Inches(2.1); ph = Inches(0.7)
+table(s, rows, Inches(0.6), Inches(1.5), Inches(12.15), Inches(3.4), [3.6, 8.55], size=11.5, head_size=12)
+textbox(s, Inches(0.6), Inches(5.12), Inches(12.2), Inches(0.4),
+        [("實測（90s 1080p，66MB，8 個 part）：傳 4 個 →「模擬中斷」→ 重選同一個檔案", 13.5, INK, True)])
+px = Inches(0.6); pw = Inches(0.9); pg = Inches(0.1); py = Inches(5.6); ph = Inches(0.7)
 for i in range(8):
     done = i < 4
-    box(s, px + i * (pw + pg), py, pw, ph, f"part {i + 1}\n" + ("已驗證" if done else "待傳"),
+    box(s, px + i * (pw + pg), py, pw, ph, f"part {i + 1}\n" + ("已驗證" if done else "續傳"),
         GREEN if done else CLIENT, WHITE, 11)
 ax_ = px + 8 * (pw + pg) + Inches(0.05)
-arrow(s, ax_, py + ph / 2, ax_ + Inches(0.5), py + ph / 2, color=AMBER)
-box(s, ax_ + Inches(0.55), py, Inches(3.55), ph, "模擬中斷 → 重選同一個檔案\nGET /upload → 只傳 5–8", AMBER, WHITE, 11.5)
-label(s, px, py + ph + Inches(0.05), Inches(8.0), "server 記得 4 個 part（33.6MB）· 錯的 ETag → rejected · part 沒傳完就 complete → 409", 11, MUTED)
-column_cards(s, [
-    ("server 記什麼（parts 表）", DB, [
-        "video_id + part_number → etag, size, verified_at",
-        "只記 ListParts 驗過的：client 回報的 ETag 不可信",
-        "complete 只用 server 記錄的 (partNumber, ETag)，不收 client 當下給的清單",
-    ]),
-    ("client 記什麼", APP, [
-        "檔案指紋（name + size + lastModified）→ video_id，存 localStorage",
-        "頁面狀態全丟了也沒關係：重選檔案 → GET /upload 拿已完成的 part → 跳過",
-        "暫停 / 繼續；4 路平行上傳",
-    ]),
-    ("清理與失敗", AMBER, [
-        "presign 過期（403）→ 重新 presign 那個 part",
-        "AWS：lifecycle 1 天後 abort 未完成的 multipart",
-        "本機 MinIO 不支援該 lifecycle → 由它自己的 stale upload 清理（24h）",
-    ]),
-], y0=Inches(3.55), head_h=Inches(0.55), body_h=Inches(2.6), size=12.5, head_size=14, item_gap=9)
+arrow(s, ax_, py + ph / 2, ax_ + Inches(0.4), py + ph / 2, color=AMBER)
+box(s, ax_ + Inches(0.45), py, Inches(3.65), ph, "server 記得 4 個（33.6MB）\n只傳 5–8，再 complete", AMBER, WHITE, 11.5)
+label(s, Inches(0.6), py + ph + Inches(0.08), Inches(12.2),
+      "錯的 ETag → rejected · part 沒傳完就 complete → 409 · presigned URL 過期（403）→ 重新 presign 那個 part · AWS lifecycle 1 天後 abort 未完成的 multipart", 11)
 
-# ============ Slide 9: Trigger ============
+# ============ B4: Trigger ============
 s = prs.slides.add_slide(BLANK)
-header(s, "06 · TRIGGER", "觸發：物件儲存事件，而不是 api 直接啟動")
+header(s, "PART B · 觸發", "上傳完成怎麼觸發處理：物件儲存事件")
 textbox(s, Inches(0.6), Inches(1.6), Inches(6), Inches(0.4), [("compose", 14, INK, True)])
 flow(s, [
     ("tube-raw", "CompleteMultipart\nUpload", CACHE),
@@ -477,9 +887,9 @@ column_cards(s, [
 ], y0=Inches(4.95), cw=Inches(5.95), gap=Inches(0.25), head_h=Inches(0.5), body_h=Inches(1.45),
     size=12.5, head_size=14, item_gap=6)
 
-# ============ Slide 10: DAG ============
+# ============ B5: DAG ============
 s = prs.slides.add_slide(BLANK)
-header(s, "深入 1 · DAG", "後處理 DAG：fan-out 分段轉碼 → fan-in 打包")
+header(s, "PART B · TEMPORAL DAG", "DAG 實際長什麼樣（Temporal + ffmpeg）")
 rows_ = [("240p", True), ("360p", True), ("…", None), ("1080p", True), ("audio", False), ("thumbnail", False)]
 ry0 = Inches(1.95); rstep = Inches(0.66); rh_ = Inches(0.5)
 mid = ry0 + rstep * 2.5 + rh_ / 2
@@ -513,106 +923,40 @@ for i, (nm, kind) in enumerate(rows_):
         arrow(s, pkx + pkw, yy + rh_ / 2, mfx, mid, color=CDN, width=1.2)
 box(s, mfx, mid - Inches(0.55), mfw, Inches(1.1), "master\nmanifest\n實算 BANDWIDTH", AMBER, WHITE, 11)
 arrow(s, mfx + mfw, mid, fnx, mid)
-box(s, fnx, mid - Inches(0.65), fnw, Inches(1.3), "finalize\nREADY\n清 Redis 快取\n刪 work/", RED, WHITE, 11)
+box(s, fnx, mid - Inches(0.65), fnw, Inches(1.3), "finalize\nREADY\n清快取\n刪 work/", RED, WHITE, 11)
 label(s, cell_x, ry0 - Inches(0.36), Inches(4.3), "fan-out：每段 × 每畫質一個 activity（平行）", 11, ANALYTICS, PP_ALIGN.CENTER)
 label(s, pkx - Inches(0.6), ry0 - Inches(0.36), Inches(2.8), "fan-in：該畫質全部段落完成", 11, GREEN, PP_ALIGN.CENTER)
-box(s, Inches(0.6), Inches(6.05), Inches(12.15), Inches(1.0),
-    "90s 1080p = 23 段 × 5 畫質 = 115 個 transcode + 5 個 package + audio 2 + probe / thumbnail / manifest / finalize = 126 個節點\n"
-    "workflow 只有編排（asyncio.gather 就是 fan-out / fan-in）；所有 I/O 都在 activity → deterministic、可重播", INK, WHITE, 12.5)
-
-# ============ Slide 11: Why per-segment ============
-s = prs.slides.add_slide(BLANK)
-header(s, "深入 1 · 分段", "為什麼分段轉碼、為什麼音訊另外轉")
-rows = [
-    ("", "單一 ffmpeg 一次輸出全部畫質", "每段 × 每畫質一個任務（本設計）"),
-    ("1 小時的影片", "一個跑幾十分鐘、無法分散的任務", "每個任務只有 4 秒的影片，幾秒就做完"),
-    ("worker 掛掉", "整支重來", "只重做那一段"),
-    ("加機器", "不會變快", "處理時間大致隨 worker 數下降"),
-    ("代價", "—", "每段編碼參數 / 幀率必須一致、開頭要是 keyframe；音訊要另外處理"),
-]
-table(s, rows, Inches(0.6), Inches(1.6), Inches(12.15), Inches(2.3), [2.0, 4.6, 5.55], size=12, head_size=12.5,
-      cell_fill=lambda r, c, t: GREEN_BG if c == 2 and r < 4 else None)
-column_cards(s, [
-    ("讓分段接起來仍是連續的影片", ANALYTICS, [
-        "ffmpeg -ss start -i <presigned url> -t 4：只讀這 4 秒（HTTP Range）",
-        "開頭強制 IDR、GOP 2s、sc_threshold 0、open-gop=0",
-        "固定幀率（> 30fps 減半）、固定 x264 參數",
-        "package：concat stream copy（不重編）→ 4s fMP4",
-    ]),
-    ("音訊整條編一次", DB, [
-        "AAC 每段各自編碼：每段開頭有 priming samples → 接縫有雜音",
-        "→ 整條編一次 AAC 128k，打包成 HLS 獨立音軌",
-        "master 用 EXT-X-MEDIA TYPE=AUDIO；每種畫質共用同一條",
-        "沒有音軌的影片不走音訊分支",
-    ]),
-], y0=Inches(4.15), cw=Inches(5.95), gap=Inches(0.25), head_h=Inches(0.5), body_h=Inches(2.3),
-    size=12, head_size=14, item_gap=6)
-
-# ============ Slide 12: Temporal ============
-s = prs.slides.add_slide(BLANK)
-header(s, "深入 1 · TEMPORAL", "為什麼用 Temporal：worker 被 kill 也照樣完成")
-strip_rows(s, [
-    ("durable", "workflow 進度存在 Temporal（Postgres）；api / worker 全部重開也從中斷處繼續", AMBER),
-    ("重試與重排", "RetryPolicy 最多 6 次、指數退避（1s → 20s）；ffmpeg 每 2s heartbeat，worker 被 kill → 20s heartbeat 逾時 → 重排到另一台", APP),
-    ("冪等的啟動", "workflow id = video_id，重複的「上傳完成」事件被 REJECT_DUPLICATE 擋下", DB),
-    ("錯誤分類", "沒有視訊軌、長度未知 → non_retryable → 直接標 FAILED（不白白重試 6 次）", RED),
-    ("task queue = PDF 的「內部 queue」", "吸收上傳高峰；approximate_backlog_count 當 worker auto-scaling 指標", CDN),
-], y0=Inches(1.55), rh=Inches(0.74), gap=Inches(0.1), title_size=13.5, body_size=11.5)
 rows = [
     ("影片（本機 Docker，2 worker × 4 併發）", "DAG 節點", "事件 → READY"),
     ("30s 1080p", "51", "9.6 s"),
-    ("90s 1080p", "126", "23.1 s"),
+    ("90s 1080p（23 段 × 5 畫質 = 115 個 transcode）", "126", "23.1 s"),
     ("90s 1080p · 處理中 kill worker-1（4 個 activity 跑到一半）", "126（4 個重試）", "25.7 s"),
 ]
-table(s, rows, Inches(0.6), Inches(5.85), Inches(12.15), Inches(1.3), [7.15, 2.4, 2.6], size=11, head_size=11.5,
+table(s, rows, Inches(0.6), Inches(5.95), Inches(12.15), Inches(1.2), [7.15, 2.4, 2.6], size=11.5, head_size=11.5,
       cell_fill=lambda r, c, t: (AMBER_BG if r == 3 else None))
 
-# ============ Slide 13: HLS manifests ============
+# ============ B6: HLS + ABR ============
 s = prs.slides.add_slide(BLANK)
-header(s, "07 · HLS", "HLS manifest 長什麼樣（實際產出，90s 1080p）")
-label(s, Inches(0.6), Inches(1.5), Inches(8), "master.m3u8（primary manifest；自己產生）", 12, INK)
-codebox(s, Inches(0.6), Inches(1.82), Inches(12.15), Inches(2.45), """#EXTM3U
-#EXT-X-VERSION:7
-#EXT-X-INDEPENDENT-SEGMENTS
-#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="default",DEFAULT=YES,AUTOSELECT=YES,CHANNELS="2",URI="audio/index.m3u8"
-#EXT-X-STREAM-INF:BANDWIDTH=479278,AVERAGE-BANDWIDTH=466696,RESOLUTION=428x240,CODECS="avc1.4d401e,mp4a.40.2",AUDIO="aud"
+header(s, "PART B · HLS / ABR", "HLS manifest 實例與 ABR 實測")
+label(s, Inches(0.6), Inches(1.5), Inches(7), "master.m3u8（90s 1080p 實際產出，節錄）", 12, INK)
+codebox(s, Inches(0.6), Inches(1.82), Inches(7.3), Inches(2.3), """#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",URI="audio/index.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=479278,RESOLUTION=428x240
 240p/index.m3u8
 #  … 360p / 480p / 720p …
-#EXT-X-STREAM-INF:BANDWIDTH=5144868,AVERAGE-BANDWIDTH=5088273,RESOLUTION=1920x1080,CODECS="avc1.4d4028,mp4a.40.2",AUDIO="aud"
-1080p/index.m3u8""", size=10)
-label(s, Inches(0.6), Inches(4.42), Inches(6), "720p/index.m3u8（media manifest；ffmpeg -f hls）", 12, INK)
-codebox(s, Inches(0.6), Inches(4.74), Inches(5.6), Inches(2.45), """#EXTM3U
-#EXT-X-TARGETDURATION:4
-#EXT-X-PLAYLIST-TYPE:VOD
-#EXT-X-MAP:URI="init.mp4"
-#EXTINF:4.000000,
-seg_00000.m4s
-#EXTINF:4.000000,
-seg_00001.m4s
-#  … 共 23 段""", size=10.5)
-card(s, Inches(6.45), Inches(4.42), Inches(6.3), Inches(2.77))
-bullets(s, Inches(6.65), Inches(4.55), Inches(6.0), Inches(2.6), [
-    "BANDWIDTH = 最大 segment 位元率 + 音訊（HLS 規範要 peak）；AVERAGE-BANDWIDTH = 平均 — 都用實際 segment 大小算，不是目標 bitrate",
-    "CODECS 依 H.264 level 產生（avc1.4d401e = main@3.0）",
-    "segment immutable → Cache-Control 1 年；master.m3u8 60s",
-    "fMP4（CMAF）：要加 DASH 只要多寫一份 manifest",
-], size=11.5, gap=6)
-
-# ============ Slide 14: ABR ============
-s = prs.slides.add_slide(BLANK)
-header(s, "07 · ABR", "自適應位元率：播放器逐段挑畫質")
-flow(s, [
-    ("GET /v1/videos/{id}", "metadata\n+ manifest_url", APP),
-    ("master.m3u8", "依頻寬估計\n選畫質", AMBER),
-    ("index.m3u8", "那個畫質的\nsegment 清單", AMBER),
-    ("init.mp4 → seg", "邊播邊抓\nbuffer ≈ 12s", CDN),
-    ("更新估計", "每段抓完更新頻寬\n來不及 → 放棄改抓低畫質", GREEN),
-], Inches(0.6), Inches(1.7), Inches(2.25), Inches(1.15), Inches(0.225), size=11)
-textbox(s, Inches(0.6), Inches(3.15), Inches(12.2), Inches(0.4),
-        [("實測（Playwright + Chrome）：1080p 播放中把頻寬改成 400 kbps", 15, INK, True)])
+#EXT-X-STREAM-INF:BANDWIDTH=5144868,RESOLUTION=1920x1080
+1080p/index.m3u8""", size=11.5)
+card(s, Inches(8.15), Inches(1.5), Inches(4.6), Inches(2.62))
+bullets(s, Inches(8.3), Inches(1.62), Inches(4.35), Inches(2.45), [
+    "5 種畫質 240p～1080p，4s fMP4 segment + 獨立音軌",
+    "BANDWIDTH 用實際 segment 大小算（peak），不是目標 bitrate",
+    "segment immutable → 快取 1 年；master 60s",
+], size=13.5, gap=8)
+textbox(s, Inches(0.6), Inches(4.35), Inches(12.2), Inches(0.4),
+        [("實測（Playwright + Chrome）：1080p 播放中把頻寬限到 400 kbps", 14, INK, True)])
 tl = [("1080p", "不限速", GREEN, 2.3), ("360p", "限速 400 kbps", AMBER, 2.3), ("240p", "buffer 保持正值", RED, 2.6),
       ("720p / 1080p", "解除限速", GREEN, 2.6)]
-tx = Inches(0.6); ty = Inches(3.65)
+tx = Inches(0.6); ty = Inches(4.85)
 for i, (q, d, col, w) in enumerate(tl):
     box(s, tx, ty, Inches(w), Inches(0.85), q + "\n" + d, col, WHITE, 13)
     tx += Inches(w)
@@ -620,89 +964,41 @@ for i, (q, d, col, w) in enumerate(tl):
         arrow(s, tx, ty + Inches(0.425), tx + Inches(0.15), ty + Inches(0.425))
         tx += Inches(0.15)
 label(s, Inches(11.0), ty + Inches(0.25), Inches(1.8), "沒有卡住", 13, GREEN, PP_ALIGN.CENTER)
-column_cards(s, [
-    ("限速是真的（網路層）", CDN, [
-        "demo「模擬頻寬」→ 播放器送 X-Throttle-Bps",
-        "nginx：limit_rate $throttle_bps（0 = 不限）",
-        "不是假裝：hls.js 量到的是真實下載速度",
-    ]),
-    ("統計資料面板", APP, [
-        "目前 / 下一段畫質、頻寬估計、buffer、丟幀",
-        "每個 segment 的畫質 / 大小 / 耗時 / CDN HIT/MISS",
-        "畫面右上角燒了畫質名稱",
-    ]),
-], y0=Inches(4.8), cw=Inches(5.95), gap=Inches(0.25), head_h=Inches(0.5), body_h=Inches(1.55),
-    size=12, head_size=14, item_gap=5)
-label(s, Inches(0.6), Inches(7.0), Inches(12.2), "Safari 走原生 HLS：統計面板與限速模擬只在 hls.js 下有效 · Playwright 內建 Chromium 沒有 H.264 解碼器 → 用 channel=\"chrome\"", 10.5)
+label(s, Inches(0.6), Inches(5.95), Inches(12.2),
+      "限速是真的：播放器送 X-Throttle-Bps → nginx limit_rate 在網路層限速，hls.js 量到的是真實下載速度", 12, h=Inches(0.35))
+label(s, Inches(0.6), Inches(6.35), Inches(12.2),
+      "DEBUG_OVERLAY=1 把畫質名稱燒進畫面；統計面板顯示每個 segment 的畫質 / 大小 / 耗時 / CDN HIT·MISS", 12, h=Inches(0.35))
 
-# ============ Slide 15: Scaling ============
+# ============ B7: Data model ============
 s = prs.slides.add_slide(BLANK)
-header(s, "深入 3 · SCALE", "擴展：每一層怎麼撐 1 億次 / 日")
+header(s, "PART B · 資料模型", "資料模型：DynamoDB metadata + 物件儲存")
 rows = [
-    ("元件", "做法"),
-    ("Video Service", "stateless（狀態都在 DynamoDB / S3 / Redis / Temporal）→ ALB / nginx 後面任意加機器；compose 是 2 台"),
-    ("Video Metadata", "DynamoDB，video_id partition key；熱門影片 Redis cache-aside（READY TTL 60s、處理中 3s，狀態改變主動刪）"),
-    ("觀看數（hot key）", "Redis INCR；api 每 5s GETDEL 原子取走累積量 → 一次 ADD 寫回 DynamoDB；寫失敗就把數字還回 Redis"),
-    ("Video Processing", "Temporal task queue 吸收上傳高峰；approximate_backlog_count 當 auto-scaling 指標（AWS 可縮到 0、可 Spot）"),
-    ("S3 / CDN", "segment immutable → 快取 1 年；master 60s；proxy_cache_lock：同一個 segment 很多人同時要只回源一次"),
+    ("表", "Key", "存什麼"),
+    ("videos", "video_id", "title、上傳者、status、大小 / part 規劃、probe 結果、renditions、manifest、views"),
+    ("parts", "video_id + part_number", "etag、size、verified_at — 可續傳上傳的 chunk 狀態"),
+    ("tasks", "video_id + task", "status、worker、attempt、耗時 — DAG 節點（給 UI；編排狀態在 Temporal）"),
 ]
-table(s, rows, Inches(0.6), Inches(1.55), Inches(12.15), Inches(3.4), [2.4, 9.75], size=12, head_size=12.5)
-textbox(s, Inches(0.6), Inches(5.15), Inches(12.2), Inches(0.4), [("觀看數：每秒上萬次播放 → 每 5 秒一次 DB 寫入", 14, INK, True)])
-flow(s, [
-    ("POST /view", "每次播放", CLIENT),
-    ("Redis INCR", "views:pending:{id}", CACHE),
-    ("GETDEL（每 5s）", "多台 api 同時 flush\n只有一台拿得到值", AMBER),
-    ("DynamoDB ADD", "views += n\n失敗 → INCRBY 還回去", DB),
-], Inches(0.6), Inches(5.6), Inches(2.85), Inches(1.0), Inches(0.25), size=11.5)
-label(s, Inches(0.6), Inches(6.75), Inches(12.2), "代價：DB 裡的數字最多落後幾秒（可用性 > 一致性）；Redis 掛掉 → metadata 直接讀 DB、觀看數改成每次直接寫 DB（降級）", 11.5)
-
-# ============ Slide 16: Data model ============
-s = prs.slides.add_slide(BLANK)
-header(s, "08 · DATA MODEL", "資料模型：DynamoDB metadata + 物件儲存")
-codebox(s, Inches(0.6), Inches(1.55), Inches(12.15), Inches(2.0), """videos  video_id (PK)   title, uploader, status, created_at · size, upload_id, part_size, total_parts
-                        duration, width, height, fps, has_audio · renditions[{name,width,height,kbps,segments,bytes}]
-                        manifest, thumb, processing_ms, views, error
-        GSI by_created: feed (PK，常數) + created_at (SK)        -- 首頁最新影片
-parts   video_id (PK) + part_number (SK)   etag, size, verified_at          -- 可續傳上傳的 chunk 狀態
-tasks   video_id (PK) + task (SK)          status, worker, attempt, ms, error  -- DAG 節點（給 UI；編排狀態在 Temporal）""", size=10.5)
+table(s, rows, Inches(0.6), Inches(1.55), Inches(12.15), Inches(1.6), [1.5, 3.0, 7.65], size=12, head_size=12.5)
 steps = [("UPLOADING", "", CLIENT), ("UPLOADED", "", GATEWAY), ("QUEUED", "", AMBER), ("PROCESSING", "", ANALYTICS), ("READY", "", GREEN)]
-flow(s, steps, Inches(0.6), Inches(3.75), Inches(1.75), Inches(0.5), Inches(0.3), size=11.5)
-box(s, Inches(10.95), Inches(3.75), Inches(1.8), Inches(0.5), "FAILED / ABORTED", RED, WHITE, 11)
-label(s, Inches(0.6), Inches(4.3), Inches(12.2), "狀態轉換都用 DynamoDB 條件更新（status IN (...)）→ 重複事件 / 重試不會讓狀態倒退", 11)
-codebox(s, Inches(0.6), Inches(4.75), Inches(7.6), Inches(2.4), """tube-raw/raw/{video_id}/source          # 原片（multipart）
-tube-media/v/{video_id}/master.m3u8     # Cache-Control 60s
+flow(s, steps, Inches(0.6), Inches(3.4), Inches(1.75), Inches(0.5), Inches(0.3), size=11.5)
+box(s, Inches(10.95), Inches(3.4), Inches(1.8), Inches(0.5), "FAILED / ABORTED", RED, WHITE, 11)
+label(s, Inches(0.6), Inches(3.98), Inches(12.2), "狀態轉換都用 DynamoDB 條件更新（status IN (...)）→ 重複事件 / 重試不會讓狀態倒退", 12, h=Inches(0.35))
+codebox(s, Inches(0.6), Inches(4.5), Inches(7.6), Inches(2.5), """tube-raw/raw/{video_id}/source      # 原片
+tube-media/v/{video_id}/master.m3u8  # 快取 60s
 tube-media/v/{video_id}/{240p…1080p}/
-    index.m3u8 · init.mp4 · seg_00000.m4s …   # immutable 1 年
-tube-media/v/{video_id}/audio/… · thumb.jpg
-tube-media/work/{video_id}/…            # 中間產物，finalize 刪""", size=10.5)
-card(s, Inches(8.45), Inches(4.75), Inches(4.3), Inches(2.4))
-bullets(s, Inches(8.6), Inches(4.88), Inches(4.05), Inches(2.2), [
-    "~365M 列 / 年 → video_id 當 partition key 水平分割",
-    "feed GSI 是單一 partition：demo 夠用，正式版分桶 feed#0..N",
-    "work/ 另有 lifecycle 2 天過期兜底",
-], size=11.5, gap=6)
+    index.m3u8 · init.mp4 · seg_*.m4s  # 1 年
+tube-media/v/{video_id}/audio/ · thumb.jpg
+tube-media/work/{video_id}/          # 中間產物""", size=11.5)
+card(s, Inches(8.45), Inches(4.5), Inches(4.3), Inches(2.5))
+bullets(s, Inches(8.6), Inches(4.63), Inches(4.05), Inches(2.3), [
+    "video_id 當 partition key 水平分割",
+    "首頁 feed GSI 是單一 partition：demo 夠用，正式版分桶",
+    "work/ finalize 時刪，另有 lifecycle 2 天兜底",
+], size=12, gap=6)
 
-# ============ Slide 17: Prototype vs Production ============
+# ============ B8: AWS ============
 s = prs.slides.add_slide(BLANK)
-header(s, "PROTOTYPE → PRODUCTION", "原型 vs Production（同一套 code path，env 切換）")
-rows = [
-    ("面向", "compose", "AWS"),
-    ("物件儲存", "MinIO（Chainguard image，digest 固定）", "S3（raw 私有；media 只允許 CloudFront OAC 讀）"),
-    ("CDN", "nginx proxy_cache", "CloudFront"),
-    ("觸發", "MinIO webhook（queue_dir）", "S3 → EventBridge → SQS"),
-    ("Metadata / cache", "DynamoDB Local / Redis", "DynamoDB on-demand / ElastiCache"),
-    ("Temporal", "auto-setup + Postgres（容器）", "EC2 + RDS Postgres"),
-    ("Worker", "2 個容器", "EC2 ASG，依 backlog 擴縮（min 0、Spot）"),
-    ("debug（kill worker、畫質燒字）", "開", "ALLOW_DEBUG=0、DEBUG_OVERLAY=0"),
-    ("Auth", "dev user", "AUTH_ENABLED → Cognito JWT"),
-]
-table(s, rows, Inches(0.6), Inches(1.6), Inches(12.15), Inches(4.3), [3.0, 4.2, 4.95], size=12, head_size=12.5)
-textbox(s, Inches(0.6), Inches(6.15), Inches(12.2), Inches(0.9), [
-    ("其他 env：PART_SIZE_MB（8）· MAX_UPLOAD_GB（50）· SEGMENT_SECONDS（4）· GOP_SECONDS（2）· X264_PRESET（veryfast）· CACHE_TTL_S（60）· VIEW_FLUSH_S（5）· MAX_CONCURRENT_ACTIVITIES · PRESIGN_TTL_S（3600）", 12, MUTED, False)])
-
-# ============ Slide 18: AWS ============
-s = prs.slides.add_slide(BLANK)
-header(s, "部署 · AWS", "AWS 架構（Terraform：infra/）")
+header(s, "PART B · AWS", "AWS 部署（Terraform：infra/）")
 ax = [Inches(0.4 + 1.85 * i) for i in range(7)]
 aw = Inches(1.5); bh = Inches(0.85)
 yA = Inches(1.7); yB = Inches(2.85); yC = Inches(4.1)
@@ -742,9 +1038,9 @@ if AWS_COST:
     aws_notes.append("成本：" + AWS_COST)
 bullets(s, Inches(0.4), Inches(5.35), Inches(12.5), Inches(1.9), aws_notes, size=12, gap=5)
 
-# ============ Slide 19: Verified results ============
+# ============ B9: Verified ============
 s = prs.slides.add_slide(BLANK)
-header(s, "實測 · VERIFIED", "實測結果（本機 Docker）")
+header(s, "PART B · 驗證", "端到端驗證結果（本機 Docker）")
 rows = [
     ("情境", "結果"),
     ("pytest（11 項）", "畫質梯 / 分段 / manifest / part 規劃 / 事件解析 + Temporal workflow（time-skipping）全部通過"),
@@ -763,9 +1059,9 @@ table(s, rows, Inches(0.6), Inches(1.55), Inches(12.15), Inches(4.4), [3.9, 8.25
 codebox(s, Inches(0.6), Inches(6.15), Inches(12.15), Inches(1.05), """pytest -q tests
 python scripts/smoke.py --sample /tmp/s90.mp4 --kill-worker      # 不帶參數 = 自動產生 30s 1080p 跑端到端""", size=11.5)
 
-# ============ Slide 20: Load test ============
+# ============ B10: Load test ============
 s = prs.slides.add_slide(BLANK)
-header(s, "壓測 · K6", "k6 壓測（loadtest/）")
+header(s, "PART B · K6 壓測", "k6 壓測（loadtest/）")
 if LOADTEST["measured"]:
     rows = [("場景", "設定", "p50 / p95", "吞吐", "結果")] + list(LOADTEST["rows"])
     widths = [1.9, 3.75, 1.95, 1.6, 2.95]
@@ -774,26 +1070,30 @@ else:
     widths = [2.2, 6.4, 3.55]
 table(s, rows, Inches(0.6), Inches(1.5), Inches(12.15), Inches(2.6), widths, size=11.5, head_size=12,
       cell_fill=(None if LOADTEST["measured"] else (lambda r, c, t: AMBER_BG if c == 2 else None)))
-label(s, Inches(0.6), Inches(4.22), Inches(12.2), "環境：" + LOADTEST["env"], 10.5)
-if LOADTEST["notes"]:
-    label(s, Inches(0.6), Inches(4.5), Inches(12.2), LOADTEST["notes"], 10.5)
+label(s, Inches(0.6), Inches(4.2), Inches(12.2), "環境：" + LOADTEST["env"], 11)
+textbox(s, Inches(0.6), Inches(4.6), Inches(12.2), Inches(0.4), [("壓測抓到並已修正的 3 個 bug", 14, INK, True)])
 column_cards(s, [
-    ("怎麼量（watch.js）", APP, [
-        "每個 VU = 一個 HLS 播放器：metadata → master → index → init → 依序抓 segment（影像 + 音軌）",
-        "startup_ms ≈ 首幀時間；seg_ttfb 依 X-Cache-Status 分 HIT / MISS",
-        "TARGET=origin 直打 MinIO（繞過 CDN）當對照組",
+    ("① 觀看數倒退", RED, [
+        "顯示值 = 快取的 views + 待寫回量 → flush 後快取還是舊的",
+        "修正：獨立累計計數 views:total（只 INCR）",
+        "24,254 次倒退 → 0",
     ]),
-    ("正確性檢查", DB, [
-        "cdn_hit：只算 segment / init 的 HIT 比例",
-        "hot：同一 VU 看到 views 變小 → views_regressions",
-        "跑完等 flush 後，DynamoDB views 與成功的 POST /view 數比對",
+    ("② nginx 沒有 keepalive → 502", AMBER, [
+        "每個請求開新 TCP → 臨時 port 用完",
+        "修正：upstream keepalive（重用連線）",
+        "7,505 個 502 → 0；吞吐 3.5×",
     ]),
-], y0=Inches(4.95), cw=Inches(5.95), gap=Inches(0.25), head_h=Inches(0.45), body_h=Inches(1.85),
-    size=11, head_size=13, item_gap=4)
+    ("③ Vary 打碎 CDN 快取", CDN, [
+        "Vary: Origin, Accept-Encoding → 同一段存 8 份",
+        "修正：CDN 忽略 Vary",
+        "回源 1,440 → 360（4×）",
+    ]),
+], y0=Inches(5.05), cw=Inches(3.9), gap=Inches(0.225), head_h=Inches(0.45), body_h=Inches(1.55),
+    size=11.5, head_size=13, item_gap=3)
 
-# ============ Slide 21: Limits ============
+# ============ B11: Limits ============
 s = prs.slides.add_slide(BLANK)
-header(s, "取捨 · LIMITS", "已知限制")
+header(s, "PART B · 限制", "已知限制")
 lims = [
     ("CPU 轉碼", "libx264 veryfast；正式系統用 GPU / 硬體編碼，熱門影片再做高品質編碼（per-title）"),
     ("沒有 DRM / 字幕", "也沒有多音軌語言"),
@@ -813,16 +1113,16 @@ for i, (t, d) in enumerate(lims):
 box(s, Inches(0.6), Inches(5.95), Inches(12.15), Inches(0.95),
     "刻意的取捨：觀看數最多落後 5s、metadata 快取 60s（可用性 > 一致性）\n分段轉碼換來平行與局部重試，代價是要嚴格控制 keyframe / 幀率 / 編碼參數，音訊另外處理", AMBER, WHITE, 12.5)
 
-# ============ Slide 22: Summary ============
+# ============ B12: Summary ============
 s = prs.slides.add_slide(BLANK)
-header(s, "總結", "一頁講完")
+header(s, "總結", "設計 → 實作 → 驗證")
 strip_rows(s, [
-    ("上傳：presigned 直傳 + S3 multipart", "影片 bytes 不經過 service；server 用 ListParts 驗 ETag、記錄每個 part → 斷線 / 換裝置從 server 記錄續傳", APP),
-    ("觸發：物件儲存事件 → trigger", "MinIO webhook（queue_dir）/ S3 → EventBridge → SQS；at-least-once，靠 workflow id = video_id 冪等", ANALYTICS),
-    ("處理：Temporal DAG，每段 × 每畫質平行", "probe → N×R transcode → package → manifest → finalize；kill worker 照樣 READY（25.7s vs 23.1s）", AMBER),
-    ("播放：HLS ABR + CDN", "5 種畫質 × 4s fMP4 segment + 獨立音軌；400 kbps 下 1080p → 240p 不卡；segment 快取 1 年", CDN),
-    ("擴展：stateless + DynamoDB + Redis", "metadata cache-aside、觀看數 INCR + GETDEL 每 5s 寫回；worker 依 backlog 擴縮", DB),
-], y0=Inches(1.6), rh=Inches(0.92), gap=Inches(0.13), title_size=14.5, body_size=12)
+    ("上傳：presigned 直傳 + multipart 續傳", "S3 multipart 8MB part · server ListParts 驗 ETag、記在 parts 表 → 中斷後只傳剩下的 part", APP),
+    ("觸發：物件儲存事件", "MinIO webhook / S3 → EventBridge → SQS；at-least-once，workflow id = video_id 冪等", ANALYTICS),
+    ("處理：DAG，每段 × 每格式平行", "Temporal + ffmpeg：90s 1080p 23.1s READY；kill worker 照樣完成（25.7s）", AMBER),
+    ("觀看：ABR + CDN", "HLS 5 種畫質 · 400 kbps 下 1080p → 240p 不卡 · CDN 命中 99.94%、吞吐為直打 origin 的 2.3×", CDN),
+    ("擴展：stateless + NoSQL + cache", "api ×N · DynamoDB · Redis 擋 hot key（116,173 次觀看只寫 DB 22 次）· worker 依 backlog 擴縮", DB),
+], y0=Inches(1.6), rh=Inches(0.92), gap=Inches(0.13), title_size=14.5, body_size=12.5)
 
 prs.save("YouTube.pptx")
 print("saved YouTube.pptx ·", len(prs.slides._sldIdLst), "slides")
