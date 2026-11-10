@@ -1,0 +1,168 @@
+#!/bin/bash
+set -euxo pipefail
+
+dnf update -y
+dnf install -y docker
+systemctl enable --now docker
+
+%{ if role == "api" ~}
+# Temporal task queue → CloudWatch 指標的 publisher（infra/scripts/queue_metrics.py；以 app 映像執行）
+mkdir -p /opt/${project}
+cat > /opt/${project}/queue_metrics.py <<'PY'
+${metrics_script}
+PY
+%{ endif ~}
+
+# 部署腳本：從 SSM 撈設定 → ECR 登入 → pull → 優雅停舊容器 → 起新容器 → 等 /health。
+# 開機時執行一次；CI/CD 也用 SSM run-command 呼叫同一支腳本做重新部署
+# （worker 一次一半、api 一次一半，見 .github/workflows/deploy-youtube.yml）。
+# 本機角色（由 Terraform 依 ASG 注入）：
+#   api    instance：tube-api（ROLE=api :8071，掛 ALB）+ tube-trigger（ROLE=trigger :8073，長輪詢 SQS）
+#                    + tube-metrics（queue_metrics.py → CloudWatch，worker ASG 擴縮訊號）
+#   worker instance：tube-worker（ROLE=worker :8074，Temporal worker + ffmpeg）
+cat > /usr/local/bin/deploy-app.sh <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+REGION="${region}"
+PREFIX="${ssm_prefix}"
+ROLE="${role}"
+NAME="${project}"
+
+get() {
+  aws ssm get-parameter --region "$REGION" --name "$1" --with-decryption \
+    --query Parameter.Value --output text 2>/dev/null || echo ""
+}
+
+IMAGE_URI="$(get "$PREFIX/IMAGE_URI")"
+if [ -z "$IMAGE_URI" ] || [ "$IMAGE_URI" = "None" ]; then
+  echo "IMAGE_URI not set yet; nothing to deploy."
+  exit 0
+fi
+
+# IMDSv2：instance id（NODE_ID / log stream）
+TOKEN="$(curl -s -X PUT 'http://169.254.169.254/latest/api/token' -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')"
+IID="$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)"
+
+# ⚠ app 的預設值是 compose / 本機用的（DYNAMO_TABLE_PREFIX=tube-local-、RAW_BUCKET=tube-raw、
+#   TEMPORAL_ADDRESS=localhost:7233、REDIS_URL 未設 = 不快取）→ 缺任何一個就直接失敗，不要起容器。
+DYNAMO_TABLE_PREFIX="$(get "$PREFIX/DYNAMO_TABLE_PREFIX")"
+RAW_BUCKET="$(get "$PREFIX/RAW_BUCKET")"
+MEDIA_BUCKET="$(get "$PREFIX/MEDIA_BUCKET")"
+REDIS_URL="$(get "$PREFIX/REDIS_URL")"
+TEMPORAL_ADDRESS="$(get "$PREFIX/TEMPORAL_ADDRESS")"
+SQS_QUEUE_URL="$(get "$PREFIX/SQS_QUEUE_URL")"
+REQUIRED="DYNAMO_TABLE_PREFIX RAW_BUCKET MEDIA_BUCKET REDIS_URL TEMPORAL_ADDRESS"
+if [ "$ROLE" = "api" ]; then REQUIRED="$REQUIRED SQS_QUEUE_URL"; fi
+for v in $REQUIRED; do
+  if [ -z "$${!v}" ] || [ "$${!v}" = "None" ]; then
+    echo "$v not set in SSM; refusing to start with local-dev defaults."
+    exit 1
+  fi
+done
+
+# 容器共用 env（對應 app/config.py、app/auth.py）。各容器的 ROLE / PORT / NODE_ID 在 docker run 時用 -e 覆蓋。
+# 不設 DYNAMO_ENDPOINT / S3_PUBLIC_ENDPOINT；S3_ENDPOINT 見下方（regional endpoint workaround）。
+# WORKER_URLS 不設（AWS 上 worker 沒有 ingress；系統面板的 worker 清單改看 Temporal 的 pollers）。
+# TRIGGER_URL：trigger 與 api 同機（--network host）→ api 的 /api/system 讀得到本機 trigger 的 /debug/state。
+mkdir -p /etc/$NAME
+umask 077
+cat > /etc/$NAME/app.env <<ENV
+AWS_REGION=$REGION
+AWS_DEFAULT_REGION=$REGION
+DYNAMO_TABLE_PREFIX=$DYNAMO_TABLE_PREFIX
+RAW_BUCKET=$RAW_BUCKET
+MEDIA_BUCKET=$MEDIA_BUCKET
+REDIS_URL=$REDIS_URL
+TEMPORAL_ADDRESS=$TEMPORAL_ADDRESS
+SQS_QUEUE_URL=$SQS_QUEUE_URL
+TRIGGER_URL=http://127.0.0.1:8073
+TRIGGER_TOKEN=$(get "$PREFIX/TRIGGER_TOKEN")
+CDN_BASE=$(get "$PREFIX/CDN_BASE")
+ALLOW_DEBUG=$(get "$PREFIX/ALLOW_DEBUG")
+DEBUG_OVERLAY=$(get "$PREFIX/DEBUG_OVERLAY")
+MAX_CONCURRENT_ACTIVITIES=$(get "$PREFIX/MAX_CONCURRENT_ACTIVITIES")
+X264_PRESET=$(get "$PREFIX/X264_PRESET")
+TEMPORAL_UI_URL=$(get "$PREFIX/TEMPORAL_UI_URL")
+AUTH_ENABLED=$(get "$PREFIX/AUTH_ENABLED")
+COGNITO_REGION=$(get "$PREFIX/COGNITO_REGION")
+COGNITO_USER_POOL_ID=$(get "$PREFIX/COGNITO_USER_POOL_ID")
+COGNITO_CLIENT_ID=$(get "$PREFIX/COGNITO_CLIENT_ID")
+METRICS_NAMESPACE=${metrics_namespace}
+METRICS_INTERVAL_S=${metrics_interval}
+ENV
+# S3_ENDPOINT 只有 SSM 有設才寫（空字串 = 不設 → boto3 預設 endpoint）。S3_PUBLIC_ENDPOINT 預設 = S3_ENDPOINT。
+S3_ENDPOINT="$(get "$PREFIX/S3_ENDPOINT")"
+if [ -n "$S3_ENDPOINT" ] && [ "$S3_ENDPOINT" != "None" ]; then
+  echo "S3_ENDPOINT=$S3_ENDPOINT" >> /etc/$NAME/app.env
+fi
+
+REGISTRY="$(echo "$IMAGE_URI" | cut -d/ -f1)"
+aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+docker pull "$IMAGE_URI"
+
+# replace <container> <stop_timeout> <log-stream> [docker run args...] -- [command...]
+#   優雅下線：docker stop -t → SIGTERM → uvicorn --timeout-graceful-shutdown 8
+#     api     ALB 先 deregister（deregistration_delay 30s）之外，in-flight request 收尾
+#     trigger 停止長輪詢；正在處理的 SQS 訊息沒刪 → visibility timeout 後由另一台 trigger 重收（冪等）
+#     worker  Temporal worker.shutdown()：停止接新任務，graceful_shutdown_timeout 5s 後取消剩下的 activity
+#             → 那些 activity 由 Temporal 依 RetryPolicy 重排到別台（每個只是一個 4 秒 segment）
+replace() {
+  local cname="$1" stop_t="$2" stream="$3"; shift 3
+  docker stop -t "$stop_t" "$cname" 2>/dev/null || true
+  docker rm -f "$cname" 2>/dev/null || true
+  # Monitoring：app 日誌送 CloudWatch Logs（awslogs driver；metric filter 抓 sqs event failed 等）
+  docker run -d --name "$cname" --restart unless-stopped --network host \
+    --stop-timeout "$stop_t" \
+    --log-driver=awslogs \
+    --log-opt awslogs-region="$REGION" \
+    --log-opt awslogs-group="$PREFIX/app" \
+    --log-opt awslogs-create-group=true \
+    --log-opt awslogs-stream="$stream/$IID" \
+    --env-file /etc/$NAME/app.env \
+    "$@"
+}
+
+wait_health() {
+  local cname="$1" port="$2"
+  for i in $(seq 1 60); do
+    if curl -fsS "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
+      echo "$cname healthy"
+      return 0
+    fi
+    sleep 3
+  done
+  echo "$cname did not become healthy in 180s"
+  docker logs --tail 50 "$cname" || true
+  return 1
+}
+
+if [ "$ROLE" = "api" ]; then
+  # trigger 先換：它沒有對外流量（停機期間的上傳完成事件留在 SQS，另一半的 trigger 或新容器會收）
+  replace "$NAME-trigger" 10 trigger \
+    -e ROLE=trigger -e PORT=8073 -e NODE_ID="trigger-$IID" "$IMAGE_URI"
+  wait_health "$NAME-trigger" 8073
+
+  replace "$NAME-api" 10 api \
+    -e ROLE=api -e PORT=8071 -e NODE_ID="api-$IID" "$IMAGE_URI"
+  wait_health "$NAME-api" 8071
+
+  # publisher：同一個映像、不同 entrypoint（PYTHONPATH=/app → import app.temporal）
+  replace "$NAME-metrics" 5 metrics \
+    -e ROLE=api -e NODE_ID="metrics-$IID" -e PYTHONPATH=/app \
+    -v /opt/$NAME/queue_metrics.py:/opt/queue_metrics.py:ro \
+    "$IMAGE_URI" python /opt/queue_metrics.py
+else
+  # ffmpeg 暫存（WORK_DIR=/tmp/tube-work）掛到 host 目錄：避開 overlayfs 的 copy-on-write；換容器時清空
+  mkdir -p /var/lib/$NAME-work
+  docker stop -t 15 "$NAME-worker" 2>/dev/null || true
+  rm -rf /var/lib/$NAME-work/* || true
+  replace "$NAME-worker" 15 worker \
+    -e ROLE=worker -e PORT=8074 -e NODE_ID="worker-$IID" \
+    -v /var/lib/$NAME-work:/tmp/tube-work \
+    "$IMAGE_URI"
+  wait_health "$NAME-worker" 8074
+fi
+SCRIPT
+
+chmod +x /usr/local/bin/deploy-app.sh
+/usr/local/bin/deploy-app.sh || true

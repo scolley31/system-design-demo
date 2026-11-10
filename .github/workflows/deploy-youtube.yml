@@ -1,0 +1,139 @@
+name: Deploy YouTube to AWS
+
+# 目前為「手動觸發」（workflow_dispatch）。
+# infra 尚未 terraform apply 前，push 自動觸發會在 OIDC assume-role 失敗（無 tube 角色/ECR）。
+# 待 infra apply + 設好 repo variable YOUTUBE_DEPLOY_ROLE_ARN（= terraform output gha_deploy_role_arn）後，
+# 再把下面 push: 區塊取消註解即可恢復「push 到 app 路徑自動部署」。
+on:
+  workflow_dispatch: {}
+  # push:
+  #   branches: [main]
+  #   paths:
+  #     - "YouTube/**"
+  #     - "!YouTube/*.md"
+  #     - "!YouTube/*.pptx"
+  #     - "!YouTube/build_ppt.py"
+  #     - "!YouTube/infra/**"
+  #     - "!YouTube/loadtest/**"
+  #     - ".github/workflows/deploy-youtube.yml"
+
+permissions:
+  id-token: write   # OIDC
+  contents: read
+
+env:
+  AWS_REGION: ap-northeast-1
+  PROJECT: tube
+  APP_DIR: YouTube
+  ECR_REPOSITORY: tube
+  SSM_IMAGE_PARAM: /tube/IMAGE_URI
+
+jobs:
+  # HLS manifest / 分段規劃單元測試 + Temporal workflow DAG 測試
+  # （test_workflow.py 用 WorkflowEnvironment.start_time_skipping()，第一次會下載 Temporal test server binary）
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run tests
+        run: |
+          cd "$APP_DIR"
+          pip install -r requirements.txt pytest pytest-asyncio
+          pytest -q tests
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.YOUTUBE_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # EC2 是 Graviton（t4g / c7g，arm64），runner 是 amd64 → 需用 QEMU + buildx 跨平台 build arm64
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build & push image (linux/arm64)
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          IMAGE_URI="$REGISTRY/$ECR_REPOSITORY:${GITHUB_SHA::12}"
+          docker buildx build --platform linux/arm64 \
+            -t "$IMAGE_URI" -t "$REGISTRY/$ECR_REPOSITORY:latest" \
+            --push "$APP_DIR"
+          echo "IMAGE_URI=$IMAGE_URI" >> "$GITHUB_ENV"
+
+      # 先更新 SSM：之後才由 worker ASG 擴出來的新機器，開機時直接拉到這個版本
+      - name: Update IMAGE_URI in SSM
+        run: |
+          aws ssm put-parameter --name "$SSM_IMAGE_PARAM" --type String \
+            --value "$IMAGE_URI" --overwrite
+
+      # 共用：對 tag app=tube + role=<ROLE> 的 running instance 跑 SSM run-command，等整體 Command 成功。
+      # worker ASG 平常可能是 0 台（min 0，閒置縮容）→ 沒有 instance 就跳過。
+      - name: Write SSM helper
+        run: |
+          cat > /tmp/ssm-run.sh <<'EOF'
+          ssm_run() {
+            ROLE="$1"; CONCURRENCY="$2"; CMD="$3"
+            COUNT=$(aws ec2 describe-instances \
+              --filters "Name=tag:app,Values=$PROJECT" "Name=tag:role,Values=$ROLE" "Name=instance-state-name,Values=running" \
+              --query "length(Reservations[].Instances[])" --output text)
+            if [ "$COUNT" = "0" ]; then
+              echo "[$ROLE] no running instances; skip (new instances will pull $IMAGE_URI at boot)"
+              return 0
+            fi
+            echo "[$ROLE] $COUNT instance(s), max-concurrency $CONCURRENCY"
+            CMD_ID=$(aws ssm send-command \
+              --document-name "AWS-RunShellScript" \
+              --comment "$CMD ($ROLE) ${IMAGE_URI##*:}" \
+              --targets "Key=tag:app,Values=$PROJECT" "Key=tag:role,Values=$ROLE" \
+              --max-concurrency "$CONCURRENCY" \
+              --max-errors 0 \
+              --parameters "commands=[\"$CMD\"]" \
+              --query "Command.CommandId" --output text)
+            echo "[$ROLE] command: $CMD_ID"
+            for i in $(seq 1 100); do
+              sleep 6
+              STATUS=$(aws ssm list-command-invocations --command-id "$CMD_ID" \
+                --query "CommandInvocations[].Status" --output text || echo "")
+              echo "[$ROLE] status: $STATUS"
+              case "$STATUS" in
+                *Failed*|*Cancelled*|*TimedOut*) echo "[$ROLE] failed"; return 1;;
+              esac
+              CMD_STATUS=$(aws ssm list-commands --command-id "$CMD_ID" \
+                --query "Commands[0].Status" --output text || echo "")
+              if [ "$CMD_STATUS" = "Success" ]; then
+                echo "[$ROLE] all targets succeeded"; return 0
+              fi
+            done
+            echo "[$ROLE] timed out"; return 1
+          }
+          EOF
+
+      # 分段部署（Temporal / RDS / Redis 不在 app=tube tag 底下，永遠打不到；也不需要跟著重啟）：
+      #   1) worker 一次一半：SIGTERM → Temporal worker 停止接新任務，graceful 5s 後取消剩下的 activity →
+      #      Temporal 依 RetryPolicy 把那些 activity（每個只是一個 4 秒 segment）重排給另一半 / 新容器。
+      #      DAG 本身的狀態在 Temporal，worker 換版不會讓影片從頭來。
+      #      ⚠ workflow 程式碼若有「不相容」的改動（activity 順序 / 數量變了），處理到一半的影片在新 worker
+      #        上 replay 會 non-determinism 失敗 → 這種改動要用 workflow.patched() 或等 RunningWorkflows = 0 再部署。
+      #   2) api instance 一次一半：每台依序換 trigger（SQS 訊息沒刪就會重送，冪等）→ api（ALB 先 deregister）
+      #      → metrics publisher。/health 通過才換下一批。
+      - name: Deploy to EC2 via SSM run-command (worker → api)
+        run: |
+          . /tmp/ssm-run.sh
+          ssm_run worker 50% /usr/local/bin/deploy-app.sh
+          ssm_run api 50% /usr/local/bin/deploy-app.sh

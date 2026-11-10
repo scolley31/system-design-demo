@@ -1,0 +1,10 @@
+fastapi==0.115.6
+uvicorn==0.34.0
+httpx==0.28.1
+# DynamoDB / S3（MinIO）/ SQS
+boto3==1.35.90
+# metadata cache-aside + 觀看數
+redis==5.2.1
+# 後處理 DAG 編排
+temporalio==1.9.0
+pyjwt[crypto]==2.10.1

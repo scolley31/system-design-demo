@@ -1,0 +1,55 @@
+# 複製成 terraform.tfvars 後依需求調整。
+project = "tube"
+region  = "ap-northeast-1"
+azs     = ["ap-northeast-1a", "ap-northeast-1c"]
+
+# 網段：避開 Messenger 10.0.0.0/16、Google Docs 10.20.0.0/16
+vpc_cidr             = "10.30.0.0/16"
+public_subnet_cidrs  = ["10.30.0.0/24", "10.30.1.0/24"]
+private_subnet_cidrs = ["10.30.10.0/24", "10.30.11.0/24"]
+
+# 成本控制（demo 預設）
+single_nat_gateway = true
+
+# DynamoDB（on-demand）：表名 = <prefix>videos / parts / tasks
+dynamo_table_prefix = "tube-prod-"
+
+# S3：destroy 時連影片一起刪（正式環境 false）
+s3_force_destroy     = true
+s3_regional_endpoint = false # true = 強制 path-style regional endpoint（app 預設已是 virtual-hosted regional）
+extra_cors_origins = [] # 自訂網域時加上，例如 ["https://video.example.com"]
+
+# 託管 / 自架元件
+redis_node_type            = "cache.t4g.micro"
+temporal_instance_type     = "t4g.small"
+temporal_db_instance_class = "db.t4g.micro"
+
+# api ASG（api + trigger + queue metrics publisher 同一台）
+api_instance_type        = "t4g.small"
+api_asg_min_size         = 2
+api_asg_max_size         = 4
+api_asg_desired_capacity = 2
+
+# worker ASG（ffmpeg；依 Temporal backlog 擴縮，預設全 Spot、閒置縮到 0）
+worker_instance_types       = ["c7g.large", "c6g.large", "m7g.large"]
+worker_asg_min_size         = 0 # 1 = 永遠留一台熱的（新影片不用等開機）
+worker_asg_max_size         = 4
+worker_on_demand_percentage = 0 # 0 = 全 Spot
+max_concurrent_activities   = 2 # = vCPU 數
+
+# App 設定（app/config.py）
+allow_debug     = false # true → 開 /api/debug/kill-worker（AWS 上 WORKER_URLS 為空，實際上也找不到 worker）
+debug_overlay   = false # true → 畫質名稱燒進畫面（展示 ABR 切換）
+auth_enabled    = false # true → 上傳 API 要 Cognito token（⚠ 前端尚未支援）
+temporal_ui_url = ""    # 例："http://localhost:8079"（搭配 README 的 SSM port forwarding）
+
+# WAF per-IP（每 5 分鐘）
+waf_rate_limit_api    = 2000
+waf_rate_limit_global = 6000
+
+alert_email = "you@example.com"
+github_repo = "scolley31/system-design-demo"
+
+# 同帳號已有 GitHub OIDC provider（例如先 apply 過 Messenger / Google Docs）→ 設 false 並給 ARN
+create_oidc_provider       = true
+existing_oidc_provider_arn = ""
