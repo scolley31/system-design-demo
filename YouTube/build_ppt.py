@@ -392,6 +392,89 @@ explain(s, Inches(7.75), Inches(1.6), Inches(5.1), Inches(5.4), [
     ("Manifest（清單檔）", RED, ["文字檔，列出各 segment 的 URL，是播放器串流時的「索引」"]),
 ], size=14, title_size=15.5, gap_after=14)
 
+# ============ A4b: H.264 ============
+s = prs.slides.add_slide(BLANK)
+header(s, "PART A · 03 先備名詞 · CODEC", "H.264（AVC）：影片怎麼壓縮")
+LX = Inches(0.6)
+textbox(s, LX, Inches(1.65), Inches(7.4), Inches(0.35), [("為什麼一定要壓縮：1080p、30 fps", 14, INK, True)])
+box(s, LX, Inches(2.05), Inches(7.3), Inches(0.42), "未壓縮 ≈ 746 Mbps（1920×1080×1.5 bytes×30）", RED, WHITE, 12)
+box(s, LX, Inches(2.57), Inches(0.12), Inches(0.42), "", GREEN, WHITE, 10)
+label(s, LX + Inches(0.22), Inches(2.6), Inches(7.0), "H.264 ≈ 5 Mbps，約 1/150（本 demo 的 1080p 目標位元率）", 12.5, GREEN)
+
+textbox(s, LX, Inches(3.2), Inches(7.4), Inches(0.35), [("幀類型與 GOP：每 2 秒一個 IDR、segment 從 IDR 開始", 14, INK, True)])
+pattern = "IBBPBBPBIBBPBBPB"
+fw, fg_ = Inches(0.42), Inches(0.04)
+for i, f in enumerate(pattern):
+    x = LX + i * (fw + fg_)
+    color = {"I": RED, "P": APP, "B": CLIENT}[f]
+    box(s, x, Inches(3.95), fw, Inches(0.5), f, color, WHITE, 13)
+gop_w = 8 * (fw + fg_) - fg_
+for k in range(2):
+    gx = LX + k * 8 * (fw + fg_)
+    line(s, gx, Inches(3.78), gx + gop_w, Inches(3.78), ACCENT, 1.5)
+    label(s, gx, Inches(3.5), gop_w, f"GOP {k + 1}（2s）", 11, ACCENT, PP_ALIGN.CENTER)
+seg_w = 16 * (fw + fg_) - fg_
+line(s, LX, Inches(4.6), LX + seg_w, Inches(4.6), AMBER, 2)
+label(s, LX, Inches(4.63), seg_w, "一個 segment（4s）＝ 2 個 GOP、從 IDR 開始 → 可從任一段開始播、在段落之間換畫質", 11, AMBER, PP_ALIGN.CENTER)
+label(s, LX, Inches(5.0), Inches(7.4), "I：完整畫面、可獨立解碼    P：只存跟前面畫面的差    B：參考前後畫面，最省", 11.5, INK)
+
+textbox(s, LX, Inches(5.5), Inches(7.4), Inches(0.35), [("manifest 裡的 CODECS 字串怎麼讀", 14, INK, True)])
+table(s, [("avc1.4d401f", "意思"), ("avc1", "H.264"), ("4d", "Main profile（Baseline / Main / High）"),
+          ("40", "constraint flags"), ("1f", "Level 3.1：解碼器要撐得住的解析度 / 位元率等級")],
+      LX, Inches(5.9), Inches(7.3), Inches(1.3), [1.6, 5.7], size=11, head_size=11.5)
+
+explain(s, PANEL_X, Inches(1.65), PANEL_W, Inches(5.6), [
+    ("H.264 是什麼", ACCENT, ["ITU-T 與 ISO 共同制定（2003），又叫 AVC / MPEG-4 Part 10",
+                            "幾乎所有瀏覽器、手機、電視都有硬體解碼 → 相容性最好的選擇"]),
+    ("怎麼省下 99% 的資料", GREEN, ["畫面內：切成區塊 → 轉換 + 量化，丟掉人眼不敏感的細節",
+                               "畫面間：運動補償，只存「跟參考畫面比移動多少 + 剩下的差」",
+                               "最後再用熵編碼（CABAC）壓一次"]),
+    ("跟串流有關的設定", AMBER, ["位元率決定畫質與檔案大小 → ABR 的每一階就是一個位元率",
+                            "keyframe 間隔要固定，segment 才能對齊、各畫質一起切換"]),
+    ("替代方案", RED, ["H.265 / VP9 / AV1：同畫質省 30–50%，但編碼更慢、授權或瀏覽器支援不一",
+                     "常見做法：H.264 保底，熱門影片再多編一份 AV1 / VP9"]),
+], size=12, title_size=13.5, gap_after=7)
+
+# ============ A4c: MP4 ============
+s = prs.slides.add_slide(BLANK)
+header(s, "PART A · 03 先備名詞 · CONTAINER", "MP4：把影像、聲音、時間軸裝在一起")
+textbox(s, LX, Inches(1.65), Inches(7.4), Inches(0.35), [("一般 MP4（整支一個檔案）", 14, INK, True)])
+card(s, LX, Inches(2.05), Inches(7.3), Inches(1.15), RED_BG)
+label(s, LX + Inches(0.12), Inches(2.08), Inches(2), "video.mp4", 11, RED)
+box(s, LX + Inches(0.15), Inches(2.4), Inches(0.9), Inches(0.65), "ftyp\n檔案類型", CLIENT, WHITE, 11)
+box(s, LX + Inches(1.15), Inches(2.4), Inches(2.6), Inches(0.65), "moov\n整支的軌道、codec 參數、每一幀的位置", APP, WHITE, 11)
+box(s, LX + Inches(3.85), Inches(2.4), Inches(3.3), Inches(0.65), "mdat\n所有壓縮後的影像 + 聲音", GREEN, WHITE, 11)
+label(s, LX, Inches(3.25), Inches(7.4), "moov 描述整支影片 → 一定要先拿到 moov 才能播；不適合切成一段一段", 11.5, RED)
+
+textbox(s, LX, Inches(3.75), Inches(7.4), Inches(0.35), [("fragmented MP4（fMP4）：串流用", 14, INK, True)])
+card(s, LX, Inches(4.15), Inches(1.8), Inches(1.15), AMBER_BG)
+label(s, LX + Inches(0.1), Inches(4.18), Inches(1.7), "init.mp4", 11, AMBER)
+box(s, LX + Inches(0.1), Inches(4.5), Inches(0.55), Inches(0.65), "ftyp", CLIENT, WHITE, 10.5)
+box(s, LX + Inches(0.72), Inches(4.5), Inches(0.98), Inches(0.65), "moov\n只有 codec 參數", APP, WHITE, 10)
+for k in range(3):
+    sx = LX + Inches(1.95) + k * Inches(1.8)
+    card(s, sx, Inches(4.15), Inches(1.7), Inches(1.15), GREEN_BG)
+    label(s, sx + Inches(0.1), Inches(4.18), Inches(1.6), f"seg_0000{k}.m4s", 11, GREEN)
+    box(s, sx + Inches(0.1), Inches(4.5), Inches(0.6), Inches(0.65), "moof\n這段的索引", APP, WHITE, 9.5)
+    box(s, sx + Inches(0.77), Inches(4.5), Inches(0.83), Inches(0.65), "mdat\n4 秒資料", GREEN, WHITE, 10)
+label(s, LX, Inches(5.35), Inches(7.4), "每段自帶索引（moof）→ 可以單獨下載、單獨解碼；換畫質 = 改抓另一個畫質的下一段", 11.5, GREEN)
+
+table(s, [("", "決定什麼", "例子"), ("Codec", "影像 / 聲音怎麼壓縮", "H.264、H.265、AV1 / AAC、Opus"),
+          ("Container", "壓好的資料怎麼裝、怎麼對時間", "MP4 / fMP4、MPEG-TS、WebM")],
+      LX, Inches(5.85), Inches(7.3), Inches(1.0), [1.3, 2.6, 3.4], size=11.5, head_size=11.5)
+
+explain(s, PANEL_X, Inches(1.65), PANEL_W, Inches(5.6), [
+    ("Container 是什麼", ACCENT, ["裝 codec 壓好的資料：影像軌、音軌、字幕，加上時間戳與索引",
+                                "MP4 = ISO Base Media File Format（ISO/IEC 14496-12/14），由一層層 box 組成"]),
+    ("三個主要 box", GREEN, ["ftyp：檔案類型與相容性",
+                          "moov：metadata（有哪些軌道、codec 參數、每個 sample 的位置與時間）",
+                          "mdat：實際的壓縮資料"]),
+    ("為什麼串流用 fMP4", AMBER, ["init segment 只放 codec 參數，之後每段 = moof + mdat",
+                               "HLS 與 DASH 可共用同一份 fMP4 segment（CMAF）→ 只差 manifest"]),
+    ("替代方案", RED, ["MPEG-TS：HLS 傳統格式，每 188 bytes 一個封包標頭 → 額外開銷較大",
+                     "WebM：常搭配 VP9 / AV1"]),
+], size=12, title_size=13.5, gap_after=7)
+
 # ============ A5: HLD 1 — what / where to store ============
 s = prs.slides.add_slide(BLANK)
 header(s, "PART A · 04 HIGH-LEVEL DESIGN ①", "上傳：要存什麼、存在哪")
