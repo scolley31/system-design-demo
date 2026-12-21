@@ -1,0 +1,64 @@
+# 本地完整版（Mac 上全部離線跑，不需要 AWS、不需要 API key）：疊在 docker-compose.yml 上面用
+#
+#   brew install ollama && ollama serve        # 另一個終端機；或直接開 Ollama.app
+#   ollama pull qwen2.5:7b                     # 約 4.7GB；記憶體 8GB 的 Mac 用 qwen2.5:3b（OLLAMA_MODEL=qwen2.5:3b）
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up --build -d
+#   open http://localhost:8080/
+#
+# 和預設版的差別：
+#   LLM        mock（抽取式）       → Ollama（Mac 主機上跑，用得到 Apple Silicon GPU；容器經 host.docker.internal 連）
+#   embedding  hash（詞面相似度）   → BAAI/bge-small-zh-v1.5（fastembed，CPU；第一次啟動下載約 100MB 到 volume，之後離線）
+# 換 embedding 時 init 會發現模型不同，自動清掉舊向量、整個知識庫重新 ingest。
+x-local-env: &local-env
+  LLM_PROVIDER: ollama
+  OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+  OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
+  EMBED_PROVIDER: fastembed
+  EMBED_MODEL: BAAI/bge-small-zh-v1.5
+  EMBED_DIM: "512"
+  FASTEMBED_CACHE_PATH: /models
+
+x-local: &local
+  build:
+    context: .
+    args:
+      WITH_FASTEMBED: "1"
+  image: agoda-agent:local-full
+  volumes:
+    - models:/models
+  extra_hosts:
+    - "host.docker.internal:host-gateway"     # Linux 也連得到主機；Docker Desktop for Mac 本來就有
+
+services:
+  init:
+    <<: *local
+    environment: *local-env
+  retrieval:
+    <<: *local
+    environment: *local-env
+  booking:
+    <<: *local
+    environment: *local-env
+  ingest:
+    <<: *local
+    environment: *local-env
+  api-1:
+    <<: *local
+    environment: *local-env
+  api-2:
+    <<: *local
+    environment: *local-env
+
+  # 選用：沒有在 Mac 上裝 Ollama 時，用容器跑（只有 CPU，慢很多）
+  #   OLLAMA_URL=http://ollama:11434 docker compose -f docker-compose.yml -f docker-compose.local.yml --profile ollama up -d
+  #   docker compose exec ollama ollama pull qwen2.5:3b
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ollama"]
+    volumes:
+      - ollama:/root/.ollama
+    ports: ["11434:11434"]
+
+volumes:
+  models:
+  ollama:

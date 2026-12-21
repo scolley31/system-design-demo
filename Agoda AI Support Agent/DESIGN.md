@@ -49,7 +49,7 @@
 | 關鍵字檢索 | **BM25（記憶體）**，CJK bigram 斷詞，標題加權 ×2 | 中文沒有空格，bigram 是最便宜、不用字典的做法；段落少時記憶體最快。量大換 OpenSearch（介面不變） |
 | 合併 | **RRF**（k = 60） | 兩路分數尺度不同（BM25 無上限、cosine 0–1），只用名次合併最穩，不用調權重 |
 | Embedding | **bge-small-zh-v1.5**（fastembed，CPU）；離線用 **hash** | 中文、512 維、CPU 可跑；hash 讓沒有網路的環境也能跑完整 pipeline |
-| LLM | **Claude**（`claude-opus-5-5`，effort=low，串流，server-side fallback）；**mock**（抽取式） | 客服回答短，low effort 延遲低；mock 讓評估確定性、不花錢 |
+| LLM | **Ollama**（本機，`qwen2.5:7b`，中文好、M 系列 Mac 跑得動）；**Claude**（`claude-opus-5-5`，effort=low，串流，server-side fallback）；**mock**（抽取式） | 本地版完全離線、不花錢；客服回答短，Claude 用 low effort 延遲低；mock 讓評估確定性。LLM 失敗時自動降級成節錄原文 |
 | Session 記憶 | **Redis**（30 分鐘 TTL） | 多輪改寫需要「上一句提到的飯店 / 訂單」；放 Redis 才能讓 Chat Service stateless |
 | 知識庫事件 | 本地 **Redis Stream**（consumer group、未 ack 重試）；AWS **S3 → EventBridge → SQS（+ DLQ）** | 兩邊語意一樣：至少一次、失敗重試、可觀察積壓 |
 
@@ -160,6 +160,7 @@ PUT *.md ─► S3 / MinIO ─► 事件（EventBridge → SQS，或 Redis Strea
 | Payment | 假的（`payments` 表） | 真的 Payment Service（同樣傳 idempotency key） |
 | 評估 | 20 題自己寫的題目（偏樂觀） | 真實客服對話抽樣標註、線上回饋、拒答率與轉人工率監控 |
 | 「今天」 | 固定 `DEMO_TODAY=2026-12-23`（結果可重現） | 真實日期（時區以飯店所在地為準） |
+| LLM | 本機 Ollama / mock（可離線） | 託管模型（Claude）+ prompt caching + 備援模型；本機模型可留作降級路徑 |
 
 ## AWS 部署（`infra/`）
 
@@ -174,7 +175,8 @@ RRF 只看名次，第一名永遠有分數，沒辦法表達「其實都不像�
 ### B. 已知限制
 
 - hash embedding 只是詞面相似度；vector 單獨使用時效果差（評估看得出來）。真模型（bge-small-zh）的數字沒有在這個環境跑過
-- `LLM_PROVIDER=anthropic` 沒有在這個環境實際呼叫過 API
+- `LLM_PROVIDER=anthropic` 沒有在這個環境實際呼叫過 API；`ollama` 只對模擬 server 測過，真模型的回答品質要在 Mac 上看
+- grounding check 只檢查數字（含後面的單位），不檢查文字敘述有沒有被改寫錯（例如把「不可以帶寵物」寫成「可以」）；要更嚴可以加 NLI / LLM-as-judge
 - 同義詞表、停用詞是看著評估題目調的，換一批真實問題分數會下降
 - 一個 session 同時開兩個分頁送訊息時，Redis 上的 session 狀態是後寫贏（沒有鎖）
 - BM25 索引在每台 retrieval 的記憶體裡，知識庫很大時重載要時間（量大換 OpenSearch）

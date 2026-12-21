@@ -73,6 +73,7 @@
     if (!current) return;
     if (ev.type === "stage") { current.stages.push(ev); renderLive(current.stages); return; }
     if (ev.type === "delta") { current.text.textContent += ev.text; $("log").scrollTop = $("log").scrollHeight; return; }
+    if (ev.type === "retract" && ev.reason === "llm_error") { current.text.textContent = ""; return; }   // LLM 掛了，改用節錄原文重寫
     if (ev.type === "retract") {
       // grounding check 沒過：撤回剛剛串流出去的文字
       current.text.classList.add("retracted");
@@ -147,6 +148,7 @@
         `<tr><td>${i + 1}</td><td><code>${esc(x.id)}</code></td><td>${x.bm25_rank ? `#${esc(x.bm25_rank)} / ${esc(x.bm25)}` : "—"}</td><td>${x.vector_rank ? `#${esc(x.vector_rank)} / ${esc(x.cosine)}` : "—"}</td></tr>`).join("")}</table></div>`;
       row("檢索", `${esc(r.mode)}　metadata filter：${esc(r.filter)}　信心 <b>${esc(r.confidence)}</b>（門檻 ${esc(r.threshold)}）　${esc(r.ms)} ms${table}`);
     }
+    if (t.llm_fallback) row("LLM 降級", `<span class="tag warn">${esc(t.llm_fallback)}</span>　改用節錄原文回答`);
     if (t.fallback) row("拒答", `<span class="tag warn">${esc(t.fallback)}</span>　不硬答`);
     if (t.quote) row("Policy Engine", `${esc(t.quote.rule)} → 可退 <b>${esc(fmt(t.quote.amount))} 元</b>（${esc(t.quote.pct)}%）`);
     if (t.grounding) row("Grounding", t.grounding.pass ? `<span class="tag">通過</span>　回答中 ${esc(t.grounding.checked)} 個數字都在 context 裡`

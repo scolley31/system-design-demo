@@ -4,12 +4,13 @@
 回答寫完後由 grounding check 核對：回答裡的每個數字都要出現在原文；對不上就撤回、改成「轉真人」。
 
   mock       不需要 API key：抽取式，從最相關的段落挑 1–2 句（確定性，評估用）
+  ollama     本機模型（預設 qwen2.5:7b），完全離線；Ollama 的原生 /api/chat 串流
   anthropic  Claude（預設 claude-opus-5-5，effort=low，串流）；key 由你在 .env 設 ANTHROPIC_API_KEY
 """
 import re
 from collections.abc import AsyncIterator
 
-from .config import LLM_EFFORT, LLM_MAX_TOKENS, LLM_MODEL, LLM_PROVIDER
+from .config import LLM_EFFORT, LLM_MAX_TOKENS, LLM_MODEL, LLM_PROVIDER, OLLAMA_MODEL, OLLAMA_URL
 from .errors import logger
 from .text import expand, tokenize
 
@@ -43,6 +44,45 @@ class MockLLM:
             yield text[i:i + 6]
 
 
+def _user_prompt(question: str, sources: list[dict], overview: dict | None) -> str:
+    blocks = []
+    if overview:
+        blocks.append(f'<card title="{overview["title"]}">{overview["summary"]}</card>')
+    blocks += [f'<source id="{s["id"]}" title="{s["title"]}">{s["snippet"]}</source>' for s in sources]
+    return f"<sources>\n{chr(10).join(blocks)}\n</sources>\n<question>{question}</question>"
+
+
+class OllamaLLM:
+    """本機 Ollama（https://ollama.com）。Mac 上建議直接裝在主機（用得到 GPU / Metal），compose 用 host.docker.internal 連。"""
+    name = "ollama"
+
+    def __init__(self):
+        import httpx
+        self.http = httpx.AsyncClient(base_url=OLLAMA_URL, timeout=httpx.Timeout(120.0, connect=3.0))
+
+    async def answer(self, question: str, sources: list[dict], overview: dict | None = None) -> AsyncIterator[str]:
+        import json as _json
+        body = {"model": OLLAMA_MODEL, "stream": True,
+                "messages": [{"role": "system", "content": SYSTEM},
+                             {"role": "user", "content": _user_prompt(question, sources, overview)}],
+                "options": {"temperature": 0.2, "num_predict": 400}}
+        async with self.http.stream("POST", "/api/chat", json=body) as resp:
+            if resp.status_code == 404:
+                raise RuntimeError(f"Ollama 找不到模型 {OLLAMA_MODEL}：先在 Mac 上執行 ollama pull {OLLAMA_MODEL}")
+            resp.raise_for_status()
+            async for line in resp.aiter_lines():         # NDJSON：一行一個 chunk
+                if not line.strip():
+                    continue
+                ev = _json.loads(line)
+                if ev.get("error"):
+                    raise RuntimeError(f"Ollama: {ev['error']}")
+                text = (ev.get("message") or {}).get("content")
+                if text:
+                    yield text
+                if ev.get("done"):
+                    break
+
+
 class AnthropicLLM:
     name = "anthropic"
 
@@ -52,11 +92,7 @@ class AnthropicLLM:
         self.client = anthropic.AsyncAnthropic()      # ANTHROPIC_API_KEY，或 `ant auth login` 的 profile
 
     async def answer(self, question: str, sources: list[dict], overview: dict | None = None) -> AsyncIterator[str]:
-        blocks = []
-        if overview:
-            blocks.append(f'<card title="{overview["title"]}">{overview["summary"]}</card>')
-        blocks += [f'<source id="{s["id"]}" title="{s["title"]}">{s["snippet"]}</source>' for s in sources]
-        user = f"<sources>\n{chr(10).join(blocks)}\n</sources>\n<question>{question}</question>"
+        user = _user_prompt(question, sources, overview)
         try:
             async with self.client.beta.messages.stream(
                 model=LLM_MODEL,
@@ -96,6 +132,6 @@ _llm = None
 def get_llm():
     global _llm
     if _llm is None:
-        _llm = AnthropicLLM() if LLM_PROVIDER == "anthropic" else MockLLM()
+        _llm = {"anthropic": AnthropicLLM, "ollama": OllamaLLM}.get(LLM_PROVIDER, MockLLM)()
         logger.info("LLM provider: %s", _llm.name)
     return _llm

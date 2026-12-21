@@ -213,5 +213,7 @@ async def hotel_names() -> dict:
 async def stats() -> dict:
     idx = await get_index()
     docs = await db.fetch("SELECT name, version, sections, updated_at FROM kb_documents ORDER BY name")
+    meta = await db.fetchone("SELECT value FROM kb_meta WHERE key = 'embedding'")
     return {"kb_version": idx.version, "chunks": len(idx.chunks), "wiki_cards": len(idx.wiki),
+            "embedding": meta["value"] if meta else None,
             "documents": [{**d, "updated_at": d["updated_at"].isoformat()} for d in docs]}

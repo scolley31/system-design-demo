@@ -20,7 +20,7 @@ from .clients import booking_client as B
 from .clients import retrieval_client as R
 from .config import CONF_THRESHOLD, DEMO_TODAY, REDIS_URL, SESSION_TTL_S, TOP_K, WIKI_THRESHOLD
 from .errors import AppError, logger
-from .llm import get_llm
+from .llm import MockLLM, get_llm
 from .text import grounding, is_injection
 
 Emit = Callable[[dict], Awaitable[None]]
@@ -304,9 +304,9 @@ async def _knowledge(q, text, hid, s, st, trace, stage, say, emit, hs) -> dict:
             await stage("wiki", card=hit["id"], mode=trace["wiki"]["mode"])
             if overview:
                 ev = await R.sources(hit["evidence"])
-                reply = await _generate(llm, q, ev, say, emit, overview=hit)
-                ctx = " ".join(e["snippet"] + e["id"] for e in ev) + hit["title"]
-                trace["grounding"] = grounding(reply, ctx)
+                reply = await _generate(llm, q, ev, say, emit, overview=hit, trace=trace)
+                ctx = " ".join(e["snippet"] + e["id"] for e in ev) + hit["title"] + hit["summary"]  # 卡片是審過的整理
+                trace["grounding"] = grounding(reply, ctx, strict=True)
                 if not trace["grounding"]["pass"]:
                     return await _retract(trace, emit, "回答裡的數字和原文對不上")
                 if hit["id"] in MULTI_HOTEL_CARDS:
@@ -334,18 +334,29 @@ async def _knowledge(q, text, hid, s, st, trace, stage, say, emit, hs) -> dict:
         if len(s["mentioned"]) == 1:
             s["last_hotel"] = s["mentioned"][0]
     src = {"id": d["id"], "title": d["title"], "snippet": d["content"]}
-    reply = await _generate(llm, text, [src], say, emit)
-    trace["grounding"] = grounding(reply, d["content"] + d["title"] + d["id"])
+    reply = await _generate(llm, text, [src], say, emit, trace=trace)
+    trace["grounding"] = grounding(reply, d["content"] + d["title"] + d["id"], strict=True)
     if not trace["grounding"]["pass"]:
         return await _retract(trace, emit, "回答裡的數字和原文對不上")
     return {"reply": reply, "sources": [src]}
 
 
-async def _generate(llm, question, sources, say, emit, overview=None) -> str:
+async def _generate(llm, question, sources, say, emit, overview=None, trace=None) -> str:
     parts = []
-    async for chunk in llm.answer(question, sources, overview):
-        parts.append(chunk)
-        await say(chunk)
+    try:
+        async for chunk in llm.answer(question, sources, overview):
+            parts.append(chunk)
+            await say(chunk)
+    except Exception as e:  # noqa: BLE001  LLM 掛了（Ollama 沒開、模型沒下載、API 錯誤）→ 降級成節錄原文，不讓對話中斷
+        logger.warning("LLM %s failed, falling back to extractive answer: %s", llm.name, e)
+        if trace is not None:
+            trace["llm_fallback"] = f"{llm.name} 失敗：{e}"
+        if emit:
+            await emit({"type": "retract", "reason": "llm_error", "text": ""})
+        parts = []
+        async for chunk in MockLLM().answer(question, sources, overview):
+            parts.append(chunk)
+            await say(chunk)
     return "".join(parts)
 
 

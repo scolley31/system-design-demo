@@ -11,7 +11,7 @@
 ## 技術棧
 
 FastAPI + **WebSocket 串流** + **Postgres 16 + pgvector**（HNSW）+ **Redis**（session 記憶、知識庫事件 Stream、`kb:version`）+ **S3**（compose：MinIO）+ nginx。
-LLM：**Claude**（`LLM_PROVIDER=anthropic`，預設 `claude-opus-5-5`）或 **mock**（不需要 key，抽取式）。
+LLM：**Ollama**（本機模型，`LLM_PROVIDER=ollama`）、**Claude**（`LLM_PROVIDER=anthropic`，預設 `claude-opus-5-5`）或 **mock**（不需要 key，抽取式）。
 Embedding：**hash**（離線）或 **fastembed** `BAAI/bge-small-zh-v1.5`。Python 3.11。
 
 ```
@@ -31,8 +31,30 @@ docker compose up --build -d
 open http://localhost:8080/
 ```
 
-要用真的 Claude：在 `.env` 設 `LLM_PROVIDER=anthropic` 與 `ANTHROPIC_API_KEY=...`，然後 `docker compose up -d`。
-金額、日期、退款與否一律由程式決定，LLM 只負責把檢索到的原文寫成回答（會計費）。
+要用真的 Claude：在 `.env` 設 `LLM_PROVIDER=anthropic` 與 `ANTHROPIC_API_KEY=...`，然後 `docker compose up -d`（會計費）。
+不管用哪個 LLM，金額、日期、退款與否一律由程式決定，LLM 只負責把檢索到的原文寫成回答。
+
+## 本地完整版（macOS，全部離線）
+
+LLM 用 Mac 上的 **Ollama**、embedding 用 **bge-small-zh**，不需要 AWS、不需要 API key，所有資料都留在你的電腦。
+
+```bash
+# 1. Ollama（裝在 Mac 主機上才用得到 Apple Silicon GPU）
+brew install ollama
+ollama serve &                          # 或直接打開 Ollama.app
+ollama pull qwen2.5:7b                  # 約 4.7GB；記憶體 8GB 的 Mac 改用 qwen2.5:3b（並 export OLLAMA_MODEL=qwen2.5:3b）
+
+# 2. 整套服務（Docker Desktop）
+cd "Agoda AI Support Agent"
+docker compose -f docker-compose.yml -f docker-compose.local.yml up --build -d
+open http://localhost:8080/             # 右上角顯示「LLM：ollama qwen2.5:7b　embedding：fastembed」
+```
+
+- 第一次啟動 `init` 會下載 bge-small-zh（約 100MB，存在 `models` volume，之後離線），並因為 embedding 模型換了，自動清掉舊向量、整個知識庫重新 ingest
+- 容器透過 `host.docker.internal:11434` 連 Mac 上的 Ollama；**Ollama 沒開或模型沒下載時，回答自動降級成節錄原文**（右側 trace 會顯示「LLM 降級」），對話不會中斷
+- 本機模型比較會自己發揮：回答寫完後的 grounding check 會比對每個數字和它的單位（「2 個工作天」對不上原文就撤回，改成提議轉真人），現場可以直接看到
+- 不想在 Mac 裝 Ollama：`OLLAMA_URL=http://ollama:11434 docker compose -f docker-compose.yml -f docker-compose.local.yml --profile ollama up -d`，再 `docker compose exec ollama ollama pull qwen2.5:3b`（容器裡只有 CPU，慢很多）
+- 跑評估：`docker compose -f docker-compose.yml -f docker-compose.local.yml exec api-1 python scripts/eval.py`（看真正的語意 embedding 下，vector / hybrid 的數字怎麼變）
 
 | 服務 | port |
 |---|---|
@@ -101,7 +123,7 @@ ROLE=all uvicorn app.main:app --port 8090     # 全部角色一個 process → h
 ## 驗證
 
 ```bash
-pytest -q tests                       # 15 項：Policy Engine / 斷詞 / grounding / 切段 + 整合（檢索門檻、Wiki 覆蓋率、退款安全）
+pytest -q tests                       # 16 項：Policy Engine / 斷詞 / grounding / 切段 + 整合（檢索門檻、Wiki 覆蓋率、退款安全）
 python scripts/eval.py                # 檢索評估 × 6 種模式 + Wiki 總覽 + 退款安全 11 項（需要 Postgres + Redis）
 python scripts/smoke.py               # 端到端（compose）：WebSocket 串流、退款並發確認、越權、知識庫改版
 ```
@@ -110,8 +132,9 @@ python scripts/smoke.py               # 端到端（compose）：WebSocket 串�
 
 | 情境 | 結果 |
 |---|---|
-| `pytest` | 15 passed |
+| `pytest` | 16 passed |
 | 檢索評估（20 題：10 核心、6 改寫、4 該拒答） | 見下表 |
+| `LLM_PROVIDER=ollama`（模擬 Ollama server） | smoke 10/10；故意回錯數字（「2 個工作天」）→ grounding 撤回；模型不存在 / 連不到 Ollama → 降級成節錄原文 |
 | Wiki 總覽題（3 題 × 4 間飯店）證據覆蓋率 | 只用 RAG 8%（1/12）→ Wiki + RAG **100%**（12/12） |
 | 退款安全 | **11/11**：金額 = Policy Engine、沒確認不退、**同一個確認並發 10 次只退 1 次**、重複申請不建第二筆、注入改不了金額、越權（查詢 / 確認）被擋、不可退方案、高金額轉人工、多輪、grounding |
 | `smoke.py`（兩台 api，HTTP 呼叫 retrieval / booking） | 10/10；知識庫改版後幾秒內新內容上線（ingest 處理一份文件約 10 ms），只重算改到的 1/5 段 embedding |
@@ -131,6 +154,7 @@ python scripts/smoke.py               # 端到端（compose）：WebSocket 串�
 
 > vector 用的是 hash embedding（詞面相似度，不是語意），所以單用 vector 時信心門檻常把對的答案擋掉（誤拒多）。換成 `EMBED_PROVIDER=fastembed`（bge-small-zh）才看得到真正的語意檢索效果；這組數字**沒有**在真模型上跑過（工作環境連不到 Hugging Face）。
 > `LLM_PROVIDER=anthropic` 的路徑也沒有在這裡實際呼叫過 API（沒有 key），程式依 Anthropic Python SDK 文件撰寫。
+> `LLM_PROVIDER=ollama` 是對著一個模擬 Ollama `/api/chat`（NDJSON 串流）的假 server 測的：串流、引用、grounding 撤回、模型沒下載 / Ollama 沒開時的降級都測過；真的 qwen2.5 回答品質要在你的 Mac 上看。
 
 ## 壓測
 

@@ -11,12 +11,22 @@ import sys
 
 from app import db, ingest
 from app.config import KB_STORE, ROOT
+from app.embed import signature
 
 
 async def main(argv):
     if "--reset-kb" in argv:
         await db.execute("DROP TABLE IF EXISTS kb_chunks, kb_documents, kb_wiki")
     await db.migrate()
+    # 換了 embedding 模型（例如 hash → bge-small-zh）：舊向量跟新查詢不在同一個空間，全部重建
+    sig = signature()
+    row = await db.fetchone("SELECT value FROM kb_meta WHERE key = 'embedding'")
+    if row and row["value"] != sig:
+        print(f"embedding 從 {row['value']} 換成 {sig}：清掉舊的段落，重新 ingest")
+        await db.execute("DELETE FROM kb_chunks")
+        await db.execute("DELETE FROM kb_documents")
+    await db.execute("""INSERT INTO kb_meta (key, value) VALUES ('embedding', %s)
+                        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""", sig)
     await db.seed(reset="--reset" in argv)
     if "--upload" in argv and KB_STORE == "s3":
         await asyncio.to_thread(ingest.ensure_bucket)

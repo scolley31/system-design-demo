@@ -28,6 +28,12 @@ CREATE INDEX IF NOT EXISTS kb_chunks_hotel ON kb_chunks (hotel_id);
 -- 段落數百萬時才需要；這裡留著示範（cosine）
 CREATE INDEX IF NOT EXISTS kb_chunks_hnsw ON kb_chunks USING hnsw (embedding vector_cosine_ops);
 
+-- 知識庫是用哪個 embedding 模型建的（換模型 → init 會清掉重建）
+CREATE TABLE IF NOT EXISTS kb_meta (
+  key    text PRIMARY KEY,
+  value  text NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS kb_wiki (
   id            text PRIMARY KEY,           -- wiki:pets-overview
   title         text NOT NULL,

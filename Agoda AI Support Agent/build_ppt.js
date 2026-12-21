@@ -550,7 +550,7 @@ function hld(s, stage, newOnes = []) {
 
 // ---------- D1. demo architecture (local) ----------
 {
-  const s = content("PART B · DEMO", "Demo：一個 image、四個角色，compose 一鍵起來", "github.com/scolley31/system-design-demo 的 Agoda AI Support Agent 資料夾。資料全為虛構，非 Agoda 真實資料。沒有 API key 時 LLM 用 mock（抽取式），整條 pipeline 一樣跑；設 LLM_PROVIDER=anthropic 就換成 Claude。");
+  const s = content("PART B · DEMO", "Demo：一個 image、四個角色，compose 一鍵起來", "github.com/scolley31/system-design-demo 的 Agoda AI Support Agent 資料夾。資料全為虛構，非 Agoda 真實資料。本地完整版：LLM 用 Mac 上的 Ollama（qwen2.5:7b），embedding 用 bge-small-zh，全部離線、不需要 API key；Ollama 沒開時自動降級成節錄原文。也可以用 mock 或 Claude（LLM_PROVIDER）。");
   box(s, 0.45, 1.3, 1.25, 0.7, COL.slate, "Browser", "WebSocket");
   line(s, 1.7, 1.65, 2.0, 1.65);
   box(s, 2.0, 1.3, 1.2, 0.7, COL.slate, "nginx", ":8080");
@@ -566,6 +566,8 @@ function hld(s, stage, newOnes = []) {
   lightBox(s, 7.8, 1.55, 1.75, 0.8, COL.green, "Postgres 16", "pgvector HNSW\n訂單 · 退款 · audit", { ss: 9 });
   elbow(s, [[4.35, 2.15], [4.35, 2.95]], COL.slate);
   lightBox(s, 3.5, 2.95, 1.75, 0.6, COL.red, "Redis", "session · kb:version", { ss: 9 });
+  elbow(s, [[3.8, 2.15], [3.8, 2.55], [2.4, 2.55], [2.4, 2.95]], COL.slate);
+  lightBox(s, 1.55, 2.95, 1.7, 0.6, COL.purple, "Ollama（Mac 主機）", "qwen2.5 · 或 Claude / mock", { ss: 8.5, ts: 10.5 });
   // ingestion row
   lightBox(s, 0.45, 3.9, 1.6, 0.7, COL.slate, "改 *.md", "UI / CI", { ss: 9 });
   line(s, 2.05, 4.25, 2.35, 4.25);

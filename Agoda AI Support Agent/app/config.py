@@ -49,12 +49,15 @@ AWS_REGION = os.getenv("AWS_REGION", os.getenv("AWS_DEFAULT_REGION", "ap-northea
 EMBED_PROVIDER = os.getenv("EMBED_PROVIDER", "hash")       # hash（離線、確定性）| fastembed（BAAI/bge-small-zh-v1.5）
 EMBED_MODEL = os.getenv("EMBED_MODEL", "BAAI/bge-small-zh-v1.5")
 EMBED_DIM = _int("EMBED_DIM", 512)                         # 要跟 schema 的 vector(N) 一致；bge-small-zh = 512
+FASTEMBED_CACHE_PATH = os.getenv("FASTEMBED_CACHE_PATH") or None   # 模型檔放哪（compose：共用 volume，只下載一次）
 
 # ---- LLM（只負責把檢索到的原文寫成回答；金額、日期、退款永遠由程式決定）
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "mock")           # mock（不需 key，抽取式）| anthropic
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "mock")           # mock（不需 key，抽取式）| ollama（本機模型）| anthropic
 LLM_MODEL = os.getenv("LLM_MODEL", "claude-opus-5-5")
 LLM_EFFORT = os.getenv("LLM_EFFORT", "low")                # 客服短回答：low 就夠，延遲低
 LLM_MAX_TOKENS = _int("LLM_MAX_TOKENS", 2048)
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")   # compose 內連 Mac 本機：http://host.docker.internal:11434
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")          # 中文好、M 系列 Mac 跑得動；記憶體小可用 qwen2.5:3b
 
 # ---- 檢索
 RETRIEVAL_MODE = os.getenv("RETRIEVAL_MODE", "hybrid")     # hybrid | bm25 | vector

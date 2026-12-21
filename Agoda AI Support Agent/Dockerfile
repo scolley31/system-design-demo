@@ -9,7 +9,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 # EMBED_PROVIDER=fastembed 時才需要：docker build --build-arg WITH_FASTEMBED=1
 ARG WITH_FASTEMBED=0
-RUN if [ "$WITH_FASTEMBED" = "1" ]; then pip install --no-cache-dir fastembed==0.5.1; fi
+RUN if [ "$WITH_FASTEMBED" = "1" ]; then pip install --no-cache-dir fastembed==0.10.0; fi
 
 COPY app ./app
 COPY kb ./kb

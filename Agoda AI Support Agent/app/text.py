@@ -61,11 +61,30 @@ def is_injection(q: str) -> bool:
 
 
 FACT = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}|[\d,]+(?:\.\d+)?")
+UNIT = re.compile(r"\s*([\u3400-\u9fff]{1,2})")
 
 
-def grounding(answer: str, context: str) -> dict:
-    """回答裡出現的每個數字 / 日期 / 時間，都必須出現在檢索到的資料裡。"""
-    facts = [f for f in FACT.findall(answer) if f.strip(",")]
+def grounding(answer: str, context: str, strict: bool = False) -> dict:
+    """回答裡出現的每個數字 / 日期 / 時間，都必須出現在檢索到的資料裡。
+
+    strict（LLM 寫的回答用）：數字後面接的單位也要對得上——「2 個工作天」不能因為原文
+    某處有「1–2 個帳單週期」的 2 就過關（要找到「2 個工」）。程式產生的回答（金額、日期）用寬鬆版。
+    """
     ctx = context.replace(",", "")
-    missing = [f for f in facts if f.replace(",", "") not in ctx]
-    return {"checked": len(facts), "missing": missing, "pass": not missing}
+    ctx_tight = re.sub(r"\s+", "", ctx)
+    missing = []
+    checked = 0
+    for m in FACT.finditer(answer):
+        f = m.group(0).strip(",")
+        if not f:
+            continue
+        checked += 1
+        num = f.replace(",", "")
+        if num not in ctx:
+            missing.append(f)
+            continue
+        if strict:
+            u = UNIT.match(answer, m.end())
+            if u and (num + u.group(1)) not in ctx_tight:
+                missing.append(f + u.group(1))
+    return {"checked": checked, "missing": missing, "pass": not missing}

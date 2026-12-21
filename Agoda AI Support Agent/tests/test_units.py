@@ -58,6 +58,13 @@ def test_grounding_catches_invented_number():
     assert not g["pass"] and g["missing"] == ["3"]
 
 
+def test_grounding_strict_checks_the_unit_after_a_number():
+    ctx = "退款核准後，會在 5–7 個工作天退回原付款方式。可能再多 1–2 個帳單週期。"
+    assert grounding("5–7 個工作天", ctx, strict=True)["pass"]
+    assert grounding("2 個工作天", ctx)["pass"]                    # 寬鬆版：原文某處有 2
+    assert not grounding("2 個工作天", ctx, strict=True)["pass"]   # 嚴格版：「2 個工」不在原文
+
+
 def test_parse_markdown_sections_and_metadata():
     md = "---\ntype: hotel_policy\nhotel_id: H009\n---\n# 測試旅店\n\n## 寵物 {#pets policy_type=pet}\n\n可帶貓。\n\n## 早餐\n\n不含。\n"
     s = parse_doc("hotel_H009.md", md)

@@ -7,7 +7,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse
 
 from .config import (ALLOW_DEBUG, BOOKING_URL, DEMO_TODAY, DEMO_USERS, EMBED_PROVIDER, INTERNAL_TOKEN, LLM_MODEL,
-                     LLM_PROVIDER, NODE_ID, RETRIEVAL_MODE, RETRIEVAL_URL, ROLE, STATIC_DIR)
+                     LLM_PROVIDER, NODE_ID, OLLAMA_MODEL, RETRIEVAL_MODE, RETRIEVAL_URL, ROLE, STATIC_DIR)
 from .errors import AppError
 
 
@@ -108,7 +108,8 @@ def api_router() -> APIRouter:
     async def system(x_demo_user: str | None = Header(None)):
         from . import booking, retrieval
         user = _user(x_demo_user)
-        out = {"node": NODE_ID, "role": ROLE, "llm": {"provider": LLM_PROVIDER, "model": LLM_MODEL if LLM_PROVIDER == "anthropic" else None},
+        model = {"anthropic": LLM_MODEL, "ollama": OLLAMA_MODEL}.get(LLM_PROVIDER)
+        out = {"node": NODE_ID, "role": ROLE, "llm": {"provider": LLM_PROVIDER, "model": model},
                "embedding": EMBED_PROVIDER, "retrieval_mode": RETRIEVAL_MODE, "today": DEMO_TODAY,
                "services": {"retrieval": RETRIEVAL_URL or "in-process", "booking": BOOKING_URL or "in-process"}}
         if RETRIEVAL_URL:
