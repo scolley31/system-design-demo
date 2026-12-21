@@ -1,0 +1,81 @@
+#!/bin/bash
+set -euxo pipefail
+
+dnf update -y
+dnf install -y docker
+systemctl enable --now docker
+
+# 部署腳本：從 SSM 撈設定 → ECR 登入 → pull → 依 ROLES 重啟容器。
+# 開機時執行一次；重新部署時用 SSM run-command 呼叫同一支腳本（見 infra/README.md）。
+cat > /usr/local/bin/deploy-app.sh <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+REGION="${region}"
+PREFIX="${ssm_prefix}"
+ROLES="${roles}"
+
+get() {
+  aws ssm get-parameter --region "$REGION" --name "$1" --with-decryption \
+    --query Parameter.Value --output text 2>/dev/null || echo ""
+}
+
+IMAGE_URI="$(get "$PREFIX/IMAGE_URI")"
+if [ -z "$IMAGE_URI" ] || [ "$IMAGE_URI" = "None" ]; then
+  echo "IMAGE_URI not set yet; nothing to deploy."
+  exit 0
+fi
+
+ENVFILE=/etc/agent.env
+umask 077
+{
+  echo "DATABASE_URL=$(get "$PREFIX/DATABASE_URL")"
+  echo "REDIS_URL=$(get "$PREFIX/REDIS_URL")"
+  echo "INTERNAL_TOKEN=$(get "$PREFIX/INTERNAL_TOKEN")"
+  echo "KB_STORE=s3"
+  echo "KB_BUCKET=$(get "$PREFIX/KB_BUCKET")"
+  echo "KB_QUEUE=sqs"
+  echo "SQS_QUEUE_URL=$(get "$PREFIX/SQS_QUEUE_URL")"
+  echo "AWS_REGION=$REGION"
+  echo "AWS_DEFAULT_REGION=$REGION"
+  echo "LLM_PROVIDER=$(get "$PREFIX/LLM_PROVIDER")"
+  echo "LLM_MODEL=$(get "$PREFIX/LLM_MODEL")"
+  echo "EMBED_PROVIDER=$(get "$PREFIX/EMBED_PROVIDER")"
+  echo "ALLOW_DEBUG=$(get "$PREFIX/ALLOW_DEBUG")"
+  echo "REVIEW_ABOVE=$(get "$PREFIX/REVIEW_ABOVE")"
+  KEY="$(get "$PREFIX/ANTHROPIC_API_KEY")"
+  if [ -n "$KEY" ] && [ "$KEY" != "unset" ]; then echo "ANTHROPIC_API_KEY=$KEY"; fi
+  # 同一台機器上的三個服務互相用 localhost 呼叫
+  echo "RETRIEVAL_URL=http://127.0.0.1:8092"
+  echo "BOOKING_URL=http://127.0.0.1:8093"
+} > "$ENVFILE"
+
+REGISTRY="$(echo "$IMAGE_URI" | cut -d/ -f1)"
+aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+docker pull "$IMAGE_URI"
+
+TOKEN="$(curl -s -X PUT 'http://169.254.169.254/latest/api/token' -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' || echo '')"
+IID="$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id || echo node)"
+
+run() {   # run <role> <port>
+  docker rm -f "agent-$1" 2>/dev/null || true
+  docker run -d --name "agent-$1" --restart always --network host \
+    --env-file "$ENVFILE" -e ROLE="$1" -e PORT="$2" -e NODE_ID="$1-$IID" \
+    --log-driver=awslogs --log-opt awslogs-region="$REGION" \
+    --log-opt awslogs-group="/${project}/$1" --log-opt awslogs-create-group=true \
+    --log-opt awslogs-stream="$IID" \
+    "$IMAGE_URI"
+}
+
+for role in $ROLES; do
+  case "$role" in
+    init)      docker run --rm --network host --env-file "$ENVFILE" "$IMAGE_URI" python -m app.tools.init --upload ;;
+    api)       run api 8090 ;;
+    retrieval) run retrieval 8092 ;;
+    booking)   run booking 8093 ;;
+    ingest)    run ingest 8094 ;;
+  esac
+done
+SCRIPT
+
+chmod +x /usr/local/bin/deploy-app.sh
+/usr/local/bin/deploy-app.sh || true

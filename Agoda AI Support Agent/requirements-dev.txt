@@ -1,0 +1,6 @@
+-r requirements.txt
+pytest==8.3.4
+pytest-asyncio==0.25.0
+websockets==14.1
+# 真的 embedding 模型（EMBED_PROVIDER=fastembed；第一次執行會從 Hugging Face 下載 BAAI/bge-small-zh-v1.5）
+fastembed==0.5.1

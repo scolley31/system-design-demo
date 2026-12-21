@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agoda AI Support Agent（demo）</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header><div class="wrap">
+  <div><h1>AI 客服：RAG 知識庫 + 自動化退款</h1>
+  <p>左邊跟客服 agent 對話（WebSocket 串流），右邊看每一步：Query Processor、Wiki 卡片、Hybrid 檢索（BM25 + pgvector → RRF）、Policy Engine、稽核紀錄。</p></div>
+  <small>資料全為虛構，非 Agoda 真實資料</small>
+</div></header>
+
+<main>
+  <section class="card" id="chat" aria-label="對話">
+    <div class="bar-top">
+      <h2>對話</h2>
+      <label>登入帳號 <select id="user"><option>U1001</option><option>U2002</option></select></label>
+      <span class="muted" id="sys"></span>
+    </div>
+    <div id="log" aria-live="polite"></div>
+    <div id="presets" aria-label="示範問題"></div>
+    <form id="f"><input id="q" name="q" autocomplete="off" placeholder="問問看：我還能免費取消嗎？" aria-label="輸入問題"><button class="btn" type="submit">送出</button></form>
+  </section>
+
+  <section class="card" id="side">
+    <div class="panel"><h2>這一輪怎麼處理</h2><ol class="steps" id="trace"><li><span class="k">等待提問</span><span>從左邊的示範問題開始。</span></li></ol></div>
+    <div class="panel"><h2>退款狀態與稽核紀錄（Postgres）</h2>
+      <div class="flow" id="flow"><span>proposed</span><span>processing</span><span>done</span><span>needs_review</span></div>
+      <ul id="audit"><li class="muted">還沒有紀錄。</li></ul>
+    </div>
+    <div class="panel"><h2>設定（現場示範 failure modes）</h2>
+      <div class="set">
+        <label>檢索模式 <select id="s-mode"><option value="hybrid">hybrid（BM25 + vector → RRF）</option><option value="bm25">只用 BM25</option><option value="vector">只用 vector</option></select></label>
+        <label><input type="checkbox" id="s-wiki" checked> LLM Wiki 概念卡（關掉就只剩 RAG，看總覽題怎麼答）</label>
+        <label><input type="checkbox" id="s-alias" checked> 同義詞 alias（關掉看 FM1 keyword miss）</label>
+        <label><input type="checkbox" id="s-rewrite" checked> 多輪 query rewrite（關掉看「那間」找不到）</label>
+        <label><input type="checkbox" id="s-meta" checked> metadata filter：hotel_id</label>
+        <label>拒答門檻 <input type="range" id="s-th" min="0" max="0.8" step="0.05" value="0.25"> <b id="th-v">0.25</b></label>
+        <div class="act"><button class="btn ghost" id="reset" type="button">新的對話</button><button class="btn ghost" id="reset-db" type="button">重設訂單與退款</button></div>
+      </div>
+    </div>
+    <div class="panel"><h2>知識庫（ingestion）</h2>
+      <p class="muted" id="kbinfo"></p>
+      <div class="set">
+        <label>檔案 <select id="kb-file"></select></label>
+        <textarea id="kb-text" rows="8" aria-label="Markdown 內容"></textarea>
+        <div class="act"><button class="btn" id="kb-save" type="button">存檔 → 送進 ingestion</button></div>
+      </div>
+    </div>
+    <div class="panel"><h2>我的訂單（Booking Service）</h2><div class="scroll" style="padding:8px 16px 0"><table id="bk"></table></div></div>
+  </section>
+</main>
+<footer>LLM 只負責把檢索到的原文寫成回答；金額、日期、退款與否由 Policy Engine 決定，使用者按確認才會執行。沒有設定 API key 時用 mock LLM（抽取式），整條 pipeline 一樣跑。</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>

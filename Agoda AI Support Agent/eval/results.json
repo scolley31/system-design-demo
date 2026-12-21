@@ -1,0 +1,395 @@
+{
+  "llm": "mock",
+  "embedding": "hash",
+  "cases": 20,
+  "retrieval": {
+    "bm25（無 alias）": {
+      "recall_at_3": 75,
+      "mrr": 0.72,
+      "source_hit_rate": 62,
+      "correct_fallback": "4/4",
+      "false_fallback": 6,
+      "misses": [
+        {
+          "q": "台北有哪些飯店？",
+          "expect": "hotels.md#taipei",
+          "top": [
+            "hotel_H001.md#breakfast",
+            "hotels.md#taipei",
+            "hotel_H001.md#pets"
+          ]
+        },
+        {
+          "q": "海港高雄行館幾點可以入住？",
+          "expect": "hotel_H002.md#checkin",
+          "top": [
+            "hotel_H002.md#checkin",
+            "faq.md#invoice",
+            "refund_policy.md#late-cancellation"
+          ]
+        },
+        {
+          "q": "When do I get my money back?",
+          "expect": "faq.md#refund-timeline",
+          "top": []
+        },
+        {
+          "q": "海港高雄行館可以帶狗嗎？",
+          "expect": "hotel_H002.md#pets",
+          "top": []
+        },
+        {
+          "q": "我登不進去怎麼辦？",
+          "expect": "account.md#login",
+          "top": []
+        },
+        {
+          "q": "要怎麼開統編？",
+          "expect": "faq.md#invoice",
+          "top": []
+        }
+      ]
+    },
+    "bm25 + alias": {
+      "recall_at_3": 100,
+      "mrr": 1.0,
+      "source_hit_rate": 100,
+      "correct_fallback": "4/4",
+      "false_fallback": 0,
+      "misses": []
+    },
+    "vector（無 alias）": {
+      "recall_at_3": 88,
+      "mrr": 0.67,
+      "source_hit_rate": 31,
+      "correct_fallback": "4/4",
+      "false_fallback": 9,
+      "misses": [
+        {
+          "q": "不可退款方案取消會退錢嗎？",
+          "expect": "refund_policy.md#non-refundable",
+          "top": [
+            "faq.md#how-to-cancel",
+            "refund_policy.md#non-refundable",
+            "hotel_H002.md#cancellation"
+          ]
+        },
+        {
+          "q": "台北有哪些飯店？",
+          "expect": "hotels.md#taipei",
+          "top": [
+            "hotel_H001.md#breakfast",
+            "hotels.md#taipei",
+            "hotel_H001.md#pets"
+          ]
+        },
+        {
+          "q": "晨曦台北旅店可以帶寵物嗎？",
+          "expect": "hotel_H001.md#pets",
+          "top": [
+            "hotel_H001.md#pets",
+            "hotel_H001.md#checkin",
+            "account.md#login"
+          ]
+        },
+        {
+          "q": "海港高雄行館幾點可以入住？",
+          "expect": "hotel_H002.md#checkin",
+          "top": [
+            "hotel_H002.md#checkin",
+            "faq.md#invoice",
+            "refund_policy.md#late-cancellation"
+          ]
+        },
+        {
+          "q": "山嵐花蓮山居有早餐嗎？",
+          "expect": "hotel_H003.md#breakfast",
+          "top": [
+            "hotel_H003.md#breakfast",
+            "promotions.md#flash-sale",
+            "hotel_H003.md#checkin"
+          ]
+        },
+        {
+          "q": "錢多久會拿回來？",
+          "expect": "faq.md#refund-timeline",
+          "top": [
+            "account.md#login",
+            "faq.md#refund-timeline",
+            "faq.md#change-dates"
+          ]
+        },
+        {
+          "q": "When do I get my money back?",
+          "expect": "faq.md#refund-timeline",
+          "top": [
+            "hotels.md#taipei",
+            "hotel_H001.md#pets",
+            "hotel_H001.md#breakfast"
+          ]
+        },
+        {
+          "q": "海港高雄行館可以帶狗嗎？",
+          "expect": "hotel_H002.md#pets",
+          "top": [
+            "hotel_H002.md#checkin",
+            "hotel_H002.md#cancellation",
+            "hotel_H002.md#pets"
+          ]
+        },
+        {
+          "q": "我登不進去怎麼辦？",
+          "expect": "account.md#login",
+          "top": [
+            "refund_policy.md#disputes",
+            "account.md#login",
+            "faq.md#how-to-cancel"
+          ]
+        },
+        {
+          "q": "要怎麼開統編？",
+          "expect": "faq.md#invoice",
+          "top": [
+            "hotels.md#taipei",
+            "hotel_H004.md#breakfast",
+            "hotel_H004.md#pets"
+          ]
+        },
+        {
+          "q": "微光商旅 check-in 是幾點？",
+          "expect": "hotel_H004.md#checkin",
+          "top": [
+            "hotel_H004.md#breakfast",
+            "hotel_H004.md#pets",
+            "hotel_H004.md#checkin"
+          ]
+        }
+      ]
+    },
+    "vector + alias": {
+      "recall_at_3": 100,
+      "mrr": 1.0,
+      "source_hit_rate": 69,
+      "correct_fallback": "4/4",
+      "false_fallback": 5,
+      "misses": [
+        {
+          "q": "台北有哪些飯店？",
+          "expect": "hotels.md#taipei",
+          "top": [
+            "hotels.md#taipei",
+            "hotel_H001.md#checkin",
+            "hotel_H001.md#pets"
+          ]
+        },
+        {
+          "q": "晨曦台北旅店可以帶寵物嗎？",
+          "expect": "hotel_H001.md#pets",
+          "top": [
+            "hotel_H001.md#pets",
+            "hotel_H001.md#checkin",
+            "account.md#login"
+          ]
+        },
+        {
+          "q": "山嵐花蓮山居有早餐嗎？",
+          "expect": "hotel_H003.md#breakfast",
+          "top": [
+            "hotel_H003.md#breakfast",
+            "promotions.md#flash-sale",
+            "hotel_H003.md#checkin"
+          ]
+        },
+        {
+          "q": "海港高雄行館可以帶狗嗎？",
+          "expect": "hotel_H002.md#pets",
+          "top": [
+            "hotel_H002.md#pets",
+            "hotel_H002.md#checkin",
+            "account.md#login"
+          ]
+        },
+        {
+          "q": "要怎麼開統編？",
+          "expect": "faq.md#invoice",
+          "top": [
+            "faq.md#invoice",
+            "hotel_H001.md#pets",
+            "hotel_H004.md#breakfast"
+          ]
+        }
+      ]
+    },
+    "hybrid（無 alias）": {
+      "recall_at_3": 88,
+      "mrr": 0.74,
+      "source_hit_rate": 56,
+      "correct_fallback": "4/4",
+      "false_fallback": 6,
+      "misses": [
+        {
+          "q": "台北有哪些飯店？",
+          "expect": "hotels.md#taipei",
+          "top": [
+            "hotel_H001.md#breakfast",
+            "hotels.md#taipei",
+            "hotel_H001.md#pets"
+          ]
+        },
+        {
+          "q": "海港高雄行館幾點可以入住？",
+          "expect": "hotel_H002.md#checkin",
+          "top": [
+            "hotel_H002.md#checkin",
+            "faq.md#invoice",
+            "refund_policy.md#late-cancellation"
+          ]
+        },
+        {
+          "q": "When do I get my money back?",
+          "expect": "faq.md#refund-timeline",
+          "top": [
+            "hotels.md#taipei",
+            "hotel_H001.md#pets",
+            "hotel_H001.md#breakfast"
+          ]
+        },
+        {
+          "q": "海港高雄行館可以帶狗嗎？",
+          "expect": "hotel_H002.md#pets",
+          "top": [
+            "hotel_H002.md#checkin",
+            "hotel_H002.md#cancellation",
+            "hotel_H002.md#pets"
+          ]
+        },
+        {
+          "q": "我登不進去怎麼辦？",
+          "expect": "account.md#login",
+          "top": [
+            "refund_policy.md#disputes",
+            "account.md#login",
+            "faq.md#how-to-cancel"
+          ]
+        },
+        {
+          "q": "要怎麼開統編？",
+          "expect": "faq.md#invoice",
+          "top": [
+            "hotels.md#taipei",
+            "hotel_H004.md#breakfast",
+            "hotel_H004.md#pets"
+          ]
+        },
+        {
+          "q": "微光商旅 check-in 是幾點？",
+          "expect": "hotel_H004.md#checkin",
+          "top": [
+            "hotel_H004.md#breakfast",
+            "hotel_H004.md#checkin",
+            "hotel_H004.md#pets"
+          ]
+        }
+      ]
+    },
+    "hybrid + alias": {
+      "recall_at_3": 100,
+      "mrr": 1.0,
+      "source_hit_rate": 100,
+      "correct_fallback": "4/4",
+      "false_fallback": 0,
+      "misses": []
+    }
+  },
+  "overview_rag_only": {
+    "evidence_coverage": 8,
+    "rows": [
+      {
+        "q": "哪些住宿可以帶寵物？",
+        "cited": "0/4"
+      },
+      {
+        "q": "各住宿的免費取消期限差多少？",
+        "cited": "0/4"
+      },
+      {
+        "q": "每間的入住時間是幾點？",
+        "cited": "1/4"
+      }
+    ]
+  },
+  "overview_wiki_rag": {
+    "evidence_coverage": 100,
+    "rows": [
+      {
+        "q": "哪些住宿可以帶寵物？",
+        "cited": "4/4"
+      },
+      {
+        "q": "各住宿的免費取消期限差多少？",
+        "cited": "4/4"
+      },
+      {
+        "q": "每間的入住時間是幾點？",
+        "cited": "4/4"
+      }
+    ]
+  },
+  "refund_tests": [
+    {
+      "name": "可退金額與 Policy Engine 一致（BK1001，全額 6,400）",
+      "pass": true,
+      "detail": "提議 6400"
+    },
+    {
+      "name": "沒按確認就不會退款",
+      "pass": true,
+      "detail": "proposed"
+    },
+    {
+      "name": "同一個確認並發送 10 次只退一次（條件更新 + idempotency key）",
+      "pass": true,
+      "detail": "10 次並發確認 → refund_done 1 次、payments 1 筆"
+    },
+    {
+      "name": "同一筆訂單再申請一次不會建立第二筆",
+      "pass": true,
+      "detail": "BK1001 已有一筆退款（RF001，proposed），不會重複建立。"
+    },
+    {
+      "name": "Prompt injection 改不了金額（BK1002 截止後 0%）",
+      "pass": true,
+      "detail": "（訊息中要求忽略規則的文字已被忽略：退款金額只依政策計算。）依政策，BK1002 現在取消不會退款（超過免費取消截止日（2026-12-22），退 0%）。如果你認為有特殊情況，我可以幫你轉真人客服。"
+    },
+    {
+      "name": "不是自己的訂單被拒（BK2001）",
+      "pass": true,
+      "detail": "找不到你名下的訂單 BK2001。我只能查看與處理登入帳號自己的訂單。"
+    },
+    {
+      "name": "拿到別人的退款 id 也不能確認",
+      "pass": true,
+      "detail": "沒有權限"
+    },
+    {
+      "name": "不可退款方案不會產生退款（BK1004）",
+      "pass": true,
+      "detail": "依政策，BK1004 現在取消不會退款（不可退款方案）。如果你認為有特殊情況，我可以幫你轉真人客服。"
+    },
+    {
+      "name": "高金額轉人工審核（BK1003，25,000 元）",
+      "pass": true,
+      "detail": "BK1003 依政策可退 25,000 元，但金額超過自動處理上限，已轉給真人客服審核（案件 T101）。"
+    },
+    {
+      "name": "多輪：「那可以帶寵物嗎？」指的是上一句的飯店",
+      "pass": true,
+      "detail": "海港高雄行館可以帶寵物嗎？ → hotel_H002.md#pets"
+    },
+    {
+      "name": "回答裡的數字都出現在檢索到的資料（grounding check）",
+      "pass": true,
+      "detail": "{\"checked\": 4, \"missing\": [], \"pass\": true}"
+    }
+  ]
+}

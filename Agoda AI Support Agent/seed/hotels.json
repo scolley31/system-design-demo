@@ -1,0 +1,46 @@
+[
+  {
+    "id": "H001",
+    "name": "晨曦台北旅店",
+    "city": "台北",
+    "price": 3200,
+    "free_cancel_days": 3,
+    "late_refund_pct": 50,
+    "aliases": [
+      "晨曦"
+    ]
+  },
+  {
+    "id": "H002",
+    "name": "海港高雄行館",
+    "city": "高雄",
+    "price": 1600,
+    "free_cancel_days": 2,
+    "late_refund_pct": 0,
+    "aliases": [
+      "海港"
+    ]
+  },
+  {
+    "id": "H003",
+    "name": "山嵐花蓮山居",
+    "city": "花蓮",
+    "price": 6250,
+    "free_cancel_days": 7,
+    "late_refund_pct": 30,
+    "aliases": [
+      "山嵐"
+    ]
+  },
+  {
+    "id": "H004",
+    "name": "信義微光商旅",
+    "city": "台北",
+    "price": 2400,
+    "free_cancel_days": 1,
+    "late_refund_pct": 0,
+    "aliases": [
+      "微光"
+    ]
+  }
+]

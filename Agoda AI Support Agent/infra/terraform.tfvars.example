@@ -1,0 +1,21 @@
+# 複製成 terraform.tfvars 後依需求調整。
+project = "agoda-agent"
+region  = "ap-northeast-1"
+azs     = ["ap-northeast-1a", "ap-northeast-1c"]
+
+# 成本控制（demo 預設）
+single_nat_gateway       = true
+db_multi_az              = false
+db_instance_class        = "db.t4g.micro"
+redis_node_type          = "cache.t4g.micro"
+app_instance_type        = "t4g.small"
+app_asg_desired_capacity = 2
+
+# LLM：mock（不需要 key）或 anthropic（apply 後把 key 寫進 SSM，見 README）
+llm_provider   = "mock"
+embed_provider = "hash"
+
+# 讀書會現場示範用；正式對外設 false
+allow_debug = true
+
+# alert_email = "you@example.com"

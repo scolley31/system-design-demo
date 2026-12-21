@@ -1,0 +1,57 @@
+[
+  {
+    "id": "BK1001",
+    "user": "U1001",
+    "hotel_id": "H001",
+    "check_in": "2026-12-30",
+    "nights": 2,
+    "total": 6400,
+    "plan": "free_cancel",
+    "status": "confirmed",
+    "paid_with": "信用卡"
+  },
+  {
+    "id": "BK1002",
+    "user": "U1001",
+    "hotel_id": "H002",
+    "check_in": "2026-12-24",
+    "nights": 1,
+    "total": 1600,
+    "plan": "free_cancel",
+    "status": "confirmed",
+    "paid_with": "LINE Pay"
+  },
+  {
+    "id": "BK1003",
+    "user": "U1001",
+    "hotel_id": "H003",
+    "check_in": "2027-01-20",
+    "nights": 4,
+    "total": 25000,
+    "plan": "free_cancel",
+    "status": "confirmed",
+    "paid_with": "信用卡"
+  },
+  {
+    "id": "BK1004",
+    "user": "U1001",
+    "hotel_id": "H004",
+    "check_in": "2027-01-05",
+    "nights": 2,
+    "total": 4000,
+    "plan": "non_refundable",
+    "status": "confirmed",
+    "paid_with": "Apple Pay"
+  },
+  {
+    "id": "BK2001",
+    "user": "U2002",
+    "hotel_id": "H001",
+    "check_in": "2027-01-10",
+    "nights": 3,
+    "total": 9600,
+    "plan": "free_cancel",
+    "status": "confirmed",
+    "paid_with": "信用卡"
+  }
+]
