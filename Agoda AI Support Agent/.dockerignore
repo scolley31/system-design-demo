@@ -8,3 +8,5 @@ loadtest/
 *.pptx
 DESIGN.md
 README.md
+*.pptx
+build_ppt.js

@@ -136,6 +136,14 @@ python scripts/smoke.py               # 端到端（compose）：WebSocket 串�
 
 `loadtest/chat.js`（k6，WebSocket）與 `loadtest/ws_load.py`（沒有 k6 時用）。見 [`loadtest/README.md`](./loadtest/README.md)。
 
+## 簡報
+
+```bash
+npm i pptxgenjs && node build_ppt.js     # → Agoda_AI_Support_Agent.pptx（29 頁：Part A 設計、Part B 原型與驗證、demo、AWS）
+```
+
+可以直接上傳到 Google Drive 轉成 Google Slides。
+
 ## AWS 部署（production）
 
 Terraform 在 [`./infra/`](./infra/)（`ap-northeast-1`），細節見 [`infra/README.md`](./infra/README.md)。
