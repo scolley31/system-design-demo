@@ -180,6 +180,33 @@ function footnote(s, text) {
   });
 }
 
+// ---------- 4b. 先備名詞：BM25 怎麼比對 ----------
+{
+  const s = content("PART A · 03 先備名詞 · BM25", "BM25 怎麼比對：以「退款需要幾天？」為例",
+    "Markdown KB 那一路就是 BM25。每份 .md 依 heading 切成 30 段，每段一個 citation id。中文沒有空白，所以用 CJK bigram：兩個字一組，拿掉虛詞。每個詞的 idf 看它在幾段出現過：「退款」出現在 12 段，太常見，idf 只有 0.91；「款需」只在 1 段，idf 3.03。對每一段，把查詢詞的 idf 乘上詞頻的飽和函數加總，k1 = 1.2 控制詞頻的飽和，b = 0.75 做段落長度校正，標題算兩次等於加權。退款需要多久那段拿 8.62 分。不可退款方案那段雖然也出現四次退款，但只有這個常見詞，所以只有 1.47 分。信心是第一名的分數除以查詢詞 idf 的總和：「要幾」「幾天」知識庫裡沒出現過，拉低信心到 0.59，但仍高於 0.25，所以回答。英文問法 When do I get my money back 跟知識庫沒有任何共同詞，BM25 是 0 分、拒答；同義詞 alias 補上「退款需要多久」之後才命中，這就是 FM1。數字是這個 demo 的知識庫實際算出來的。");
+  const steps = [[COL.slate, "問題", "退款需要幾天？"], [COL.blue, "斷詞", "CJK bigram · 去虛詞"], [COL.purple, "每段算分", "30 段各算一次"], [COL.green, "排名", "取 top-K"], [COL.orange, "信心判斷", "≥ 0.25 才回答"]];
+  steps.forEach((t, i) => { const x = 0.45 + i * 1.86; box(s, x, 1.12, 1.6, 0.62, t[0], t[1], t[2], { ts: 11, ss: 9 }); if (i < 4) line(s, x + 1.6, 1.43, x + 1.86, 1.43); });
+  const H = { bold: true, color: COL.white, fill: { color: COL.navy }, fontSize: 10, fontFace: FONT, align: "center" };
+  const C = (t, o = {}) => ({ text: t, options: { fontSize: 10, fontFace: FONT, color: COL.ink, align: "center", ...o } });
+  const rows = [
+    [{ text: "查詢詞", options: H }, { text: "出現在幾段（df）", options: H }, { text: "idf", options: H }, { text: "退款需要多久那段的次數", options: H }],
+    [C("退款"), C("12 / 30"), C("0.91"), C("4")],
+    [C("款需"), C("1 / 30"), C("3.03"), C("2")],
+    [C("需要"), C("2 / 30"), C("2.52"), C("2")],
+    [C("要幾"), C("0", { color: COL.red }), C("4.13"), C("0")],
+    [C("幾天"), C("0", { color: COL.red }), C("4.13"), C("0")],
+  ];
+  s.addTable(rows, { x: 0.45, y: 1.95, w: 4.45, colW: [0.8, 1.25, 0.65, 1.75], rowH: 0.3, border: { type: "solid", pt: 0.5, color: "D5DCE6" }, fill: { color: COL.white } });
+  label(s, 0.45, 3.85, 4.45, "常見詞 idf 低；知識庫沒見過的詞（紅字）會拉低信心", COL.muted, { size: 9.5, align: "left" });
+  panel(s, 5.1, 1.95, 4.45, 2.15, [
+    { head: "打分公式（k1 = 1.2、b = 0.75，標題算兩次）", color: COL.purple, items: ["score = Σ idf(w) × f·(k1+1) ÷ (f + k1·(1 − b + b·段長/平均段長))"] },
+    { head: "排名", color: COL.green, items: ["1. faq.md#refund-timeline　8.62", "2. faq.md#invoice　2.64", "3. refund_policy.md#non-refundable　1.47（只有「退款」）"] },
+    { head: "信心 = 8.62 ÷ 14.71（idf 總和）= 0.59 ≥ 0.25 → 回答", color: COL.orange, items: [] },
+  ], { bs: 10, hs: 11 });
+  bandNote(s, 4.35, "FM1：「When do I get my money back?」和知識庫沒有共同詞 → BM25 0 分、拒答；alias 補上「退款需要多久」→ 命中，信心 0.40", COL.navy, 0.55);
+  footnote(s, "數字由這個 demo 的知識庫實際算出（30 段）；Markdown KB 模式就是這條路，Vector DB 改用 embedding 的 cosine。");
+}
+
 // ---------- 5. 先備名詞：tool calling 與安全 ----------
 {
   const s = content("PART A · 03 先備名詞 · TOOL CALLING", "Tool calling：LLM 只提議，runtime 決定能不能做", "這頁是後面自動化退款的基礎：模型輸出的是「想呼叫什麼」，真正執行的是程式，程式有最後決定權。");
@@ -287,6 +314,123 @@ function hld(s, stage, newOnes = []) {
     { head: "資料怎麼流", color: COL.ink, items: ["① 提問 → 取歷史 → intent + rewrite", "② 平行查 Vector Store 與 Booking DB → rerank", "③ LLM 生成 → grounding check → 逐字推送 + sources", "④ 退款：提議 → 規則算金額 → 確認 → 執行", "⑤ 答不出來或高風險 → 轉真人", "⑥ 離線：政策 / FAQ 變更 → Ingestion 更新"] },
     { head: "關鍵", color: COL.orange, items: ["LLM 負責理解與表達；事實來自檢索，金額來自規則"] },
   ], { bs: 10.5 });
+}
+
+// ---------- HLD+ 系統時序圖 ----------
+function seq(s, actors, msgs, o = {}) {
+  const top = o.top || 1.12, x0 = 0.45, W = 9.1, n = actors.length, cw = W / n;
+  const cx = (i) => x0 + cw * i + cw / 2;
+  const bw = Math.min(cw - 0.14, 1.5), bh = 0.48;
+  const y0 = top + bh, yEnd = o.bottom || 5.15;
+  actors.forEach((a, i) => line(s, cx(i), y0, cx(i), yEnd, "B7C0CC", false, "dash"));
+  actors.forEach((a, i) => box(s, cx(i) - bw / 2, top, bw, bh, a.color, a.name, a.sub, { ts: 10, ss: 8 }));
+  const step = o.step || 0.28;
+  let y = y0 + (o.first || 0.3);
+  const ys = [];
+  msgs.forEach((m, k) => {
+    ys.push(y);
+    const t = `${k + 1}. ${m.text}`;
+    const col = m.color || COL.ink;
+    if (m.from === m.to) {
+      const x = cx(m.from), w = m.w || 2.5;
+      const left = x + 0.1 + w > 9.6;
+      const bx = left ? x - 0.1 - w : x + 0.1;
+      s.addShape(pres.shapes.RECTANGLE, { x: x - 0.05, y: y - 0.11, w: 0.1, h: 0.22, fill: { color: col }, line: { color: col } });
+      s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x: bx, y: y - 0.115, w, h: 0.23, rectRadius: 0.04, fill: { color: "F7F9FC" }, line: { color: col, width: 0.75 } });
+      s.addText(t, { x: bx, y: y - 0.125, w, h: 0.24, fontFace: FONT, fontSize: 8.5, color: COL.ink, align: "left", valign: "middle", margin: [0, 4, 0, 4], isTextBox: true, bold: !!m.bold });
+    } else {
+      const xa = cx(m.from), xb = cx(m.to);
+      line(s, xa, y, xb, y, col, true, m.ret ? "dash" : undefined);
+      const mid = (xa + xb) / 2, lw = Math.max(Math.abs(xb - xa), m.lw || 0);
+      s.addText(t, { x: mid - lw / 2, y: y - 0.215, w: lw, h: 0.2, fontFace: FONT, fontSize: 8.5, color: m.ret ? COL.muted : COL.ink, align: "center", valign: "bottom", margin: 0, isTextBox: true, bold: !!m.bold });
+    }
+    y += m.gap || (m.from === m.to ? Math.max(step, 0.36) : step);
+  });
+  (o.frames || []).forEach((f) => {
+    const fy = ys[f.from] - 0.3, fh = ys[f.to] - ys[f.from] + 0.42;
+    s.addShape(pres.shapes.RECTANGLE, { x: 0.3, y: fy, w: 9.4, h: fh, fill: { color: "FFFFFF", transparency: 100 }, line: { color: f.color, width: 1, dashType: "dash" } });
+    s.addShape(pres.shapes.RECTANGLE, { x: 8.45, y: fy, w: 1.25, h: 0.2, fill: { color: f.color }, line: { color: f.color } });
+    s.addText(f.label, { x: 8.45, y: fy, w: 1.25, h: 0.2, fontFace: FONT, fontSize: 8, bold: true, color: COL.white, align: "center", valign: "middle", margin: 0, isTextBox: true });
+  });
+  return y;
+}
+{
+  const s = content("PART A · 04 HIGH-LEVEL DESIGN 時序 ①", "時序圖：知識庫問答「退款需要幾天？」",
+    "一題知識庫問題從進來到回答的順序。重點：先理解再檢索；檢索是 hybrid（BM25 + 向量）用 RRF 合併並依 hotel_id 過濾；信心不到 0.25 不生成、直接說不知道並建議轉真人；LLM 只看 context，生成後還有 grounding check，回答裡的數字和單位對不上原文就撤回。全程用 WebSocket 逐字推送，最後附上 sources。");
+  const A = [
+    { name: "使用者", sub: "Browser · WS", color: COL.slate },
+    { name: "Chat Service", sub: "api ×2", color: COL.blue },
+    { name: "Redis", sub: "session", color: COL.red },
+    { name: "Retrieval", sub: "hybrid + RRF", color: COL.green },
+    { name: "Postgres", sub: "pgvector · HNSW", color: COL.navy },
+    { name: "LLM", sub: "Ollama / Claude", color: COL.purple },
+  ];
+  seq(s, A, [
+    { from: 0, to: 1, text: "WebSocket：「退款需要幾天？」", lw: 2.3 },
+    { from: 1, to: 2, text: "取 session 對話歷史" },
+    { from: 1, to: 1, text: "intent = FAQ · query rewrite（追問補成完整問題）", w: 3.6 },
+    { from: 1, to: 3, text: "search(query, hotel_id 過濾)", lw: 2.6 },
+    { from: 3, to: 4, text: "BM25 + 向量檢索" },
+    { from: 3, to: 3, text: "RRF 合併 · 信心 ≥ 0.25？", w: 2.4, color: COL.orange },
+    { from: 3, to: 1, text: "top-K chunks + sources", ret: true, lw: 2.6 },
+    { from: 1, to: 5, text: "system + context + 歷史 + 問題", lw: 3.2 },
+    { from: 5, to: 1, text: "逐字 token（stream）", ret: true, lw: 3.2 },
+    { from: 1, to: 1, text: "grounding check：數字 + 單位要對得上原文", w: 3.6, color: COL.orange },
+    { from: 1, to: 0, text: "逐字推送回答 + sources", ret: true, lw: 2.2 },
+  ], { step: 0.29 });
+  footnote(s, "第 6 步信心不足 → 不生成，回「無法回答」並建議轉真人；第 10 步對不上 → 撤回回答，改給原文節錄。");
+}
+{
+  const s = content("PART A · 04 HIGH-LEVEL DESIGN 時序 ②", "時序圖：自動化退款，先提議、確認才動錢",
+    "退款分兩段。第一段提議：Chat Service 只負責理解意圖和顯示，金額由 Booking Service 裡確定性的 Policy Engine 用訂單和結構化政策算出來，LLM 不碰金額；authz 用 session 的使用者，只能動自己的訂單；寫入 refunds 時用 UNIQUE 的 idempotency key refund:<booking_id>，重送或並發只會有一筆；超過 20,000 轉人工審核。第二段確認：使用者按確認後才用條件更新把狀態從 proposed 改成 processing，同時兩個確認只有一個會贏；付款用同一個 key，只扣一次；每一步都寫 audit log。");
+  const A = [
+    { name: "使用者", sub: "Browser", color: COL.slate },
+    { name: "Chat Service", sub: "intent · 顯示", color: COL.blue },
+    { name: "Booking Service", sub: "Policy Engine", color: COL.orange },
+    { name: "Postgres", sub: "refunds · audit_log", color: COL.navy },
+    { name: "Payment", sub: "demo 為假的", color: COL.green },
+  ];
+  seq(s, A, [
+    { from: 0, to: 1, text: "「那幫我退款」" },
+    { from: 1, to: 1, text: "intent = refund · 從 session 取訂單", w: 2.9 },
+    { from: 1, to: 2, text: "get + quote（authz：只能是自己的訂單）", lw: 2.9 },
+    { from: 2, to: 1, text: "金額 + 規則 + 政策出處（規則算，不是 LLM）", ret: true, lw: 3.1 },
+    { from: 1, to: 2, text: "propose(booking_id)" },
+    { from: 2, to: 3, text: "INSERT refunds（UNIQUE refund:<id>）+ audit", lw: 3.0 },
+    { from: 2, to: 1, text: "proposed；> 20,000 → needs_review 轉真人", ret: true, lw: 3.1 },
+    { from: 1, to: 0, text: "顯示金額與政策條目，等使用者確認", ret: true, lw: 2.6, gap: 0.45 },
+    { from: 0, to: 1, text: "按「確認」", color: COL.green, bold: true },
+    { from: 1, to: 2, text: "confirm(refund_id)" },
+    { from: 2, to: 3, text: "條件 UPDATE：proposed → processing", lw: 2.9 },
+    { from: 2, to: 4, text: "付款（同一個 key 只扣一次）", lw: 3.4 },
+    { from: 2, to: 3, text: "done · 取消訂單 · audit", lw: 2.6 },
+    { from: 1, to: 0, text: "退款完成", ret: true },
+  ], { step: 0.235, first: 0.34, frames: [{ from: 0, to: 7, label: "① 提議：不動錢", color: COL.blue }, { from: 8, to: 13, label: "② 確認：才動錢", color: COL.green }] });
+}
+{
+  const s = content("PART A · 04 HIGH-LEVEL DESIGN 時序 ③", "時序圖：知識庫更新，先寫新版再刪舊版",
+    "離線的 ingestion。編輯在 S3 上改一份政策 .md，S3 發 Object Created 事件到 EventBridge，再進 SQS；本地版用 MinIO 加 Redis Stream 代替。Ingest worker 讀新版、依標題切段、算 content hash；hash 沒變的段落沿用舊 embedding，只對有改的段落重算。寫入是 write-then-delete：同一個 transaction 先寫新版本再刪舊版本，查詢不會看到空的文件。最後把 Redis 裡的 kb:version 加一；Retrieval 每次查詢前先讀版本，變了就從 Postgres 重載 BM25 索引。處理失敗三次進 DLQ，有告警。");
+  const A = [
+    { name: "內容編輯", sub: "政策 / FAQ", color: COL.slate },
+    { name: "S3", sub: "本地：MinIO", color: COL.orange },
+    { name: "EventBridge → SQS", sub: "本地：Redis Stream", color: COL.red },
+    { name: "Ingest worker", sub: "切段 · embedding", color: COL.green },
+    { name: "Postgres", sub: "kb_chunks", color: COL.navy },
+    { name: "Retrieval", sub: "BM25 記憶體索引", color: COL.blue },
+  ];
+  seq(s, A, [
+    { from: 0, to: 1, text: "上傳新版 refund-policy.md", lw: 1.9 },
+    { from: 1, to: 2, text: "Object Created 事件", lw: 1.7 },
+    { from: 2, to: 3, text: "取出事件（失敗 3 次 → DLQ）", lw: 2.2 },
+    { from: 3, to: 1, text: "讀新版內容", ret: true, lw: 2.6 },
+    { from: 3, to: 3, text: "依標題切段 · 算 content hash", w: 2.5 },
+    { from: 3, to: 4, text: "讀舊段落的 hash 與 embedding", lw: 2.2 },
+    { from: 3, to: 3, text: "hash 沒變沿用，只對改過的段落算 embedding", w: 3.5, color: COL.orange },
+    { from: 3, to: 4, text: "同一個 transaction：寫新版 → 刪舊版", lw: 2.6, bold: true },
+    { from: 3, to: 5, text: "kb:version + 1（存在 Redis）", lw: 2.6 },
+    { from: 5, to: 4, text: "下一次查詢看到版本變了 → 重載索引", lw: 2.6 },
+  ], { step: 0.31 });
+  footnote(s, "Retrieval 每次查詢前先讀 kb:version；Redis 掛了就改成每 30 秒重載一次。");
 }
 
 // ---------- 11. 深入 1 chunking ----------

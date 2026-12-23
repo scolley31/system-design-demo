@@ -43,6 +43,12 @@ class Retrieval:
         from . import retrieval
         return await retrieval.match_wiki(query, alias)
 
+    async def index(self) -> dict:
+        if RETRIEVAL_URL:
+            return await _call(RETRIEVAL_URL, "GET", "/internal/index")
+        from . import retrieval
+        return await retrieval.index_overview()
+
     async def sources(self, ids: list[str]) -> list[dict]:
         if RETRIEVAL_URL:
             return await _call(RETRIEVAL_URL, "POST", "/internal/sources", json={"ids": ids})

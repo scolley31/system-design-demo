@@ -210,6 +210,23 @@ async def hotel_names() -> dict:
     return dict((await get_index()).hotel_names)
 
 
+async def index_overview() -> dict:
+    """後台用：每份文件切成哪些段落（citation id），以及 Wiki 卡片。"""
+    idx = await get_index()
+    docs = {d["name"]: d for d in await db.fetch("SELECT name, version, sections, updated_at FROM kb_documents ORDER BY name")}
+    by_doc: dict[str, list] = {}
+    for c in idx.chunks:
+        by_doc.setdefault(c["doc"], []).append({"id": c["id"], "title": c["title"], "path": c["path"], "type": c["type"],
+                                               "hotel_id": c["hotel_id"], "chars": len(c["content"])})
+    out = []
+    for name, secs in sorted(by_doc.items()):
+        d = docs.get(name) or {}
+        out.append({"name": name, "version": d.get("version"), "sections": secs,
+                    "updated_at": d["updated_at"].isoformat() if d.get("updated_at") else None})
+    return {"kb_version": idx.version, "documents": out,
+            "wiki": [{"id": w["id"], "title": w["title"], "evidence": len(w["evidence"])} for w in idx.wiki]}
+
+
 async def stats() -> dict:
     idx = await get_index()
     docs = await db.fetch("SELECT name, version, sections, updated_at FROM kb_documents ORDER BY name")

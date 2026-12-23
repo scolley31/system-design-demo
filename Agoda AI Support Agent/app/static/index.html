@@ -10,7 +10,7 @@
 <header><div class="wrap">
   <div><h1>AI 客服：RAG 知識庫 + 自動化退款</h1>
   <p>左邊跟客服 agent 對話（WebSocket 串流），右邊看每一步：Query Processor、Wiki 卡片、Hybrid 檢索（BM25 + pgvector → RRF）、Policy Engine、稽核紀錄。</p></div>
-  <small>資料全為虛構，非 Agoda 真實資料</small>
+  <small><a href="/admin" class="adminlink">後台：Indexed Docs · 題目 · Retrieval details →</a><br>資料全為虛構，非 Agoda 真實資料</small>
 </div></header>
 
 <main>
@@ -22,7 +22,14 @@
     </div>
     <div id="log" aria-live="polite"></div>
     <div id="presets" aria-label="示範問題"></div>
-    <form id="f"><input id="q" name="q" autocomplete="off" placeholder="問問看：我還能免費取消嗎？" aria-label="輸入問題"><button class="btn" type="submit">送出</button></form>
+    <form id="f">
+      <select id="s-mode" aria-label="用哪一種知識庫回答" title="用哪一種知識庫回答">
+        <option value="bm25">Markdown KB（heading 段落 + BM25）</option>
+        <option value="vector">Vector DB（pgvector embedding）</option>
+        <option value="hybrid" selected>Hybrid（兩邊合併 → RRF）</option>
+      </select>
+      <input id="q" name="q" autocomplete="off" placeholder="問問看：我還能免費取消嗎？" aria-label="輸入問題"><button class="btn" type="submit">送出</button>
+    </form>
   </section>
 
   <section class="card" id="side">
@@ -33,7 +40,6 @@
     </div>
     <div class="panel"><h2>設定（現場示範 failure modes）</h2>
       <div class="set">
-        <label>檢索模式 <select id="s-mode"><option value="hybrid">hybrid（BM25 + vector → RRF）</option><option value="bm25">只用 BM25</option><option value="vector">只用 vector</option></select></label>
         <label><input type="checkbox" id="s-wiki" checked> LLM Wiki 概念卡（關掉就只剩 RAG，看總覽題怎麼答）</label>
         <label><input type="checkbox" id="s-alias" checked> 同義詞 alias（關掉看 FM1 keyword miss）</label>
         <label><input type="checkbox" id="s-rewrite" checked> 多輪 query rewrite（關掉看「那間」找不到）</label>

@@ -126,6 +126,43 @@ def api_router() -> APIRouter:
             out["refunds"] = await booking.refunds_of(user)
         return jsonable_encoder(out)
 
+    # ---- 後台：Indexed Docs、demo 題目、Markdown KB 與 Vector DB 對照、最近的 retrieval details
+    @rt.get("/admin")
+    async def admin_page():
+        return FileResponse(STATIC_DIR / "admin.html")
+
+    @rt.get("/api/admin/index")
+    async def admin_index():
+        from .clients import retrieval_client as R
+        return jsonable_encoder(await R.index())
+
+    @rt.get("/api/admin/questions")
+    async def admin_questions():
+        return {"cases": [{"query": q, "expected": e, "kind": k} for q, e, k in _cases()]}
+
+    @rt.post("/api/admin/compare")
+    async def admin_compare(body: dict = Body(...)):
+        from .clients import retrieval_client as R
+        query = str(body.get("query", "")).strip()[:500]
+        if not query:
+            raise AppError(400, "bad_request", "query required")
+        expected = next((e for q, e, _ in _cases() if q == query), None)
+        out = {"query": query, "expected": expected, "results": {}}
+        for mode in ("bm25", "vector", "hybrid"):
+            r = await R.search(query=query, mode=mode, top_k=5)
+            snip = {x["id"]: x["snippet"] for x in await R.sources([t["id"] for t in r["top"][:3]])}
+            for t in r["top"]:
+                t["snippet"] = snip.get(t["id"], "")[:220]
+            cite = r["top"][0]["id"] if r["passed"] and r["top"] else None
+            hit = None if expected is None else (cite is None if expected == "FALLBACK" else cite == expected)
+            r.pop("top_doc", None)
+            out["results"][mode] = {**r, "citation": cite, "hit": hit}
+        return jsonable_encoder(out)
+
+    @rt.get("/api/admin/recent")
+    async def admin_recent():
+        return await agent.recent_turns()
+
     # ---- 知識庫管理（demo：直接改一份 Markdown → 事件 → ingestion → 新版本上線）
     @rt.get("/admin/kb/{name:path}")
     async def kb_get(name: str):
@@ -158,6 +195,14 @@ def api_router() -> APIRouter:
     return rt
 
 
+def _cases() -> list[tuple]:
+    try:
+        from eval.cases import CASES
+        return CASES
+    except Exception:  # noqa: BLE001  image 裡沒有 eval/ 時，後台就不列題目
+        return []
+
+
 def _safe(name: str):
     if ".." in name or name.startswith("/") or not name.endswith(".md"):
         raise AppError(400, "bad_name", "only relative *.md names")
@@ -188,6 +233,11 @@ def retrieval_router() -> APIRouter:
     async def kb(x_internal_token: str | None = Header(None)):
         _internal(x_internal_token)
         return await retrieval.stats()
+
+    @rt.get("/index")
+    async def index_overview(x_internal_token: str | None = Header(None)):
+        _internal(x_internal_token)
+        return jsonable_encoder(await retrieval.index_overview())
 
     return rt
 

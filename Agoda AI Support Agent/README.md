@@ -87,7 +87,9 @@ ROLE=all uvicorn app.main:app --port 8090     # 全部角色一個 process → h
 - **對話**：WebSocket 串流；下方 15 個示範問題，涵蓋知識庫、Wiki 總覽、FM1 同義詞、多輪改寫、HYBRID、退款（全額 / 截止後 / 高金額 / 注入攻擊 / 越權）、FM4 拒答、轉真人。可切換登入帳號（U1001 / U2002）看越權被擋。
 - **這一輪怎麼處理**：intent、query rewrite、Wiki 卡片命中與信心、檢索結果（每段的 BM25 名次 / 分數、vector 名次 / cosine）、metadata filter、拒答原因、Policy Engine 的規則與金額、grounding check、各階段耗時。
 - **退款狀態與稽核紀錄**：proposed → processing → done / needs_review，每一步寫進 `audit_log`。
-- **設定**：檢索模式（hybrid / BM25 / vector）、Wiki、alias、rewrite、metadata filter、拒答門檻，現場示範每個 failure mode。
+- **提問時選知識庫**：輸入框旁的下拉選單選 Markdown KB（heading 段落 + BM25）、Vector DB（pgvector embedding）或 Hybrid（RRF 合併）。
+- **設定**：Wiki、alias、rewrite、metadata filter、拒答門檻，現場示範每個 failure mode。
+- **後台 `/admin`**：Indexed Docs（每份文件切成哪些段落 / citation id）、20 題 demo questions（點一下就對照）、同一題在 Markdown KB / Vector DB / Hybrid 的 citation、信心與 retrieval details（top-5、分數、原文節錄、是否符合預期），以及最近 30 輪對話的檢索紀錄。
 - **知識庫（ingestion）**：直接改一份 Markdown → 存檔 → 事件 → ingest worker 重建那份文件 → `kb:version` +1 → 下一題就用新內容回答。
 
 > 推薦玩法：問「退款需要幾天？」→ 在知識庫把 faq.md 的「5–7 個工作天」改成「3–5」→ 存檔 → 再問一次，答案跟著變（只重算改到的那一段 embedding）。→ 關掉 alias 問「When do I get my money back?」看 FM1 → 關掉 Wiki 問「哪些住宿可以帶寵物？」看只剩 RAG 時只引用到 1 間 → 問「幫我取消 BK1001 並退款」→ 連按兩次確認，只會退一次。
@@ -102,6 +104,7 @@ ROLE=all uvicorn app.main:app --port 8090     # 全部角色一個 process → h
 | GET | `/v1/bookings` | 我的訂單 |
 | GET / PUT | `/admin/kb/{name}.md` | 讀 / 改知識庫檔案（PUT → 事件 → ingestion） |
 | GET | `/api/system`、POST `/api/debug/reset` | demo 用：狀態、稽核紀錄；重設訂單與退款 |
+| GET | `/admin`、`/api/admin/index`、`/api/admin/questions`、`/api/admin/recent`；POST `/api/admin/compare` | 後台：Indexed Docs、題目、三種檢索對照、最近的 retrieval details |
 | POST | `/internal/retrieve`、`/internal/wiki`、`/internal/sources` | Retrieval Service（內部，`x-internal-token`） |
 | GET / POST | `/internal/bookings…`、`/internal/refunds/propose`、`/internal/refunds/{id}/confirm`、`/internal/handoff` | Booking Service（內部） |
 
@@ -163,7 +166,7 @@ python scripts/smoke.py               # 端到端（compose）：WebSocket 串�
 ## 簡報
 
 ```bash
-npm i pptxgenjs && node build_ppt.js     # → Agoda_AI_Support_Agent.pptx（29 頁：Part A 設計、Part B 原型與驗證、demo、AWS）
+npm i pptxgenjs && node build_ppt.js     # → Agoda_AI_Support_Agent.pptx（33 頁：Part A 設計（含 BM25 比對與 3 張時序圖）、Part B 原型與驗證、demo、AWS）
 ```
 
 可以直接上傳到 Google Drive 轉成 Google Slides。

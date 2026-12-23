@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>後台：知識庫與檢索（demo）</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header><div class="wrap">
+  <div><h1>後台：知識庫與檢索</h1>
+  <p>同一份知識庫、同一個問題，對照 Markdown KB（heading 段落 + BM25）、Vector DB（pgvector embedding）與 Hybrid 的檢索結果。</p></div>
+  <small><a href="/" class="adminlink">← 回到客服對話</a><br>資料全為虛構，非 Agoda 真實資料</small>
+</div></header>
+<div class="adm">
+  <aside>
+    <div class="box"><h2>Demo questions</h2><p class="muted">20 題評估集：核心、改寫、該拒答。點一下就對照。</p><div id="qs"></div></div>
+    <div class="box"><h2>Indexed Docs</h2><p class="muted" id="docinfo">讀取中…</p><div id="docs"></div></div>
+  </aside>
+  <div class="main">
+    <div class="box">
+      <h2>Compare</h2>
+      <form class="qform" id="cf"><input id="cq" autocomplete="off" placeholder="When will I receive my money back?" aria-label="要對照的問題"><button class="btn" type="submit">Compare</button></form>
+      <p class="muted" id="cinfo" style="margin-top:8px"></p>
+      <div class="cols" id="cols"></div>
+    </div>
+    <div class="box">
+      <h2>最近的對話：retrieval details</h2>
+      <p class="muted">客服對話每一輪的檢索紀錄（最新在上，最多 30 筆）。<button class="btn ghost" id="rr" type="button" style="min-height:32px;padding:2px 10px;margin-left:6px">重新整理</button></p>
+      <div class="scroll"><table class="recent" id="recent"></table></div>
+    </div>
+  </div>
+</div>
+<script src="/static/admin.js"></script>
+</body>
+</html>

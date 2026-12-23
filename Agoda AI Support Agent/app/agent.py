@@ -18,7 +18,7 @@ import redis.asyncio as aioredis
 
 from .clients import booking_client as B
 from .clients import retrieval_client as R
-from .config import CONF_THRESHOLD, DEMO_TODAY, REDIS_URL, SESSION_TTL_S, TOP_K, WIKI_THRESHOLD
+from .config import CONF_THRESHOLD, DEMO_TODAY, REDIS_URL, RETRIEVAL_MODE, SESSION_TTL_S, TOP_K, WIKI_THRESHOLD
 from .errors import AppError, logger
 from .llm import MockLLM, get_llm
 from .text import grounding, is_injection
@@ -160,7 +160,33 @@ async def handle(session_id: str, user_id: str, message: str, settings: dict | N
     await save_session(session_id, s)
     trace["total_ms"] = round((time.perf_counter() - t0) * 1000, 1)
     res.update(session_id=session_id, trace=trace, response=res["reply"])
+    await _log_turn(user_id, q, settings, trace, res)
     return res
+
+
+RECENT_KEY = "admin:recent"
+
+
+async def _log_turn(user_id: str, q: str, st: dict, trace: dict, res: dict):
+    """後台的「最近的 retrieval details」：每輪留一筆摘要在 Redis（最多 30 筆）。"""
+    ret = trace.get("retrieval")
+    item = {"at": time.strftime("%H:%M:%S"), "user": user_id, "input": q, "intent": trace.get("intent"),
+            "mode": (ret or {}).get("mode") or st.get("mode") or RETRIEVAL_MODE,
+            "wiki": (trace.get("wiki") or {}).get("hit"), "retrieval": ret, "fallback": trace.get("fallback"),
+            "sources": [x.get("id") for x in res.get("sources", [])][:5], "reply": res.get("reply", "")[:200],
+            "total_ms": trace.get("total_ms")}
+    try:
+        await r().lpush(RECENT_KEY, json.dumps(item, ensure_ascii=False, default=str))
+        await r().ltrim(RECENT_KEY, 0, 29)
+    except Exception as e:  # noqa: BLE001  紀錄失敗不影響回答
+        logger.warning("recent log failed: %s", e)
+
+
+async def recent_turns() -> list[dict]:
+    try:
+        return [json.loads(x) for x in await r().lrange(RECENT_KEY, 0, 29)]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 async def _route(q, user_id, s, st, trace, stage, say, emit) -> dict:
