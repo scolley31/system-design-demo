@@ -125,3 +125,10 @@ variable "alert_email" {
   type    = string
   default = ""
 }
+
+# 帳號開了 VPC Block Public Access（block-ingress）時，替 public subnets 開例外，CloudFront 才連得到 ALB。
+# 這會放寬帳號的安全管制：先取得管制方同意再設 true。
+variable "bpa_exclude_public_subnets" {
+  type    = bool
+  default = false
+}

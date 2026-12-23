@@ -9,3 +9,6 @@ __pycache__/
 .idea/
 *.db-shm
 *.db-wal
+
+# Claude Code 個人設定（本機覆寫，不進版控）
+.claude/settings.local.json

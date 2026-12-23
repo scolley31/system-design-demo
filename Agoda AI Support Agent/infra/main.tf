@@ -11,6 +11,8 @@ module "network" {
   public_subnet_cidrs  = var.public_subnet_cidrs
   private_subnet_cidrs = var.private_subnet_cidrs
   single_nat_gateway   = var.single_nat_gateway
+
+  bpa_exclude_public_subnets = var.bpa_exclude_public_subnets
 }
 
 module "security" {

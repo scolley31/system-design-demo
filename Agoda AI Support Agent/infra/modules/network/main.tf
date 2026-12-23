@@ -82,3 +82,13 @@ resource "aws_route_table_association" "private" {
   subnet_id      = aws_subnet.private[count.index].id
   route_table_id = aws_route_table.private[count.index].id
 }
+
+# --- VPC Block Public Access 例外（選用）---
+# 帳號開了 VPC BPA（block-ingress）時，CloudFront 連不到 public ALB。
+# 只排除 public subnets（ALB、NAT），private subnets 仍受 BPA 保護。開之前要先取得管制方同意。
+resource "aws_vpc_block_public_access_exclusion" "public" {
+  count                           = var.bpa_exclude_public_subnets ? local.az_count : 0
+  subnet_id                       = aws_subnet.public[count.index].id
+  internet_gateway_exclusion_mode = "allow-bidirectional"
+  tags                            = { Name = "${var.project}-public-${count.index}-bpa-exclusion" }
+}

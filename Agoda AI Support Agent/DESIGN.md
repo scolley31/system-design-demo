@@ -164,7 +164,7 @@ PUT *.md ─► S3 / MinIO ─► 事件（EventBridge → SQS，或 Redis Strea
 
 ## AWS 部署（`infra/`）
 
-CloudFront（HTTPS / WSS）→ ALB（只收 CloudFront）→ app ASG（每台 api + retrieval + booking 容器）→ RDS PostgreSQL 16（pgvector）+ ElastiCache Redis；S3 kb bucket → EventBridge → SQS（+ DLQ）→ ingest ASG。API key 放 SSM SecureString，不進 Terraform state。細節見 [`infra/README.md`](./infra/README.md)。
+CloudFront（HTTPS / WSS）→ ALB（只收 CloudFront）→ app ASG（每台 api + retrieval + booking 容器）→ RDS PostgreSQL 16（pgvector）+ ElastiCache Redis；S3 kb bucket → EventBridge → SQS（+ DLQ）→ ingest ASG。API key 放 SSM SecureString，不進 Terraform state。架構圖見 [`ARCHITECTURE.md`](./ARCHITECTURE.md)，細節見 [`infra/README.md`](./infra/README.md)。
 
 ## 附錄
 

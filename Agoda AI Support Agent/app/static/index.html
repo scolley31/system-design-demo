@@ -3,63 +3,104 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Agoda AI Support Agent（demo）</title>
-<link rel="stylesheet" href="/static/style.css">
+<title>訂房 AI 客服（示範網站）</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css?v=2">
 </head>
 <body>
-<header><div class="wrap">
-  <div><h1>AI 客服：RAG 知識庫 + 自動化退款</h1>
-  <p>左邊跟客服 agent 對話（WebSocket 串流），右邊看每一步：Query Processor、Wiki 卡片、Hybrid 檢索（BM25 + pgvector → RRF）、Policy Engine、稽核紀錄。</p></div>
-  <small><a href="/admin" class="adminlink">後台：Indexed Docs · 題目 · Retrieval details →</a><br>資料全為虛構，非 Agoda 真實資料</small>
-</div></header>
+<header class="top">
+  <a class="brand" href="#chat"><img src="/static/icon.svg" alt="" width="34" height="34">訂房 AI 客服</a>
+  <nav aria-label="主選單">
+    <a href="#chat">線上客服</a>
+    <a href="#trips">我的訂單</a>
+    <a href="#side" data-open="trace">處理過程</a>
+    <a href="#side" data-open="kb">知識庫</a>
+    <a href="/admin">後台</a>
+  </nav>
+  <span class="notice">示範網站，非 Agoda 官方，資料皆為虛構</span>
+  <label class="account"><span>登入帳號</span>
+    <select id="user"><option>U1001</option><option>U2002</option></select></label>
+</header>
 
 <main>
-  <section class="card" id="chat" aria-label="對話">
-    <div class="bar-top">
-      <h2>對話</h2>
-      <label>登入帳號 <select id="user"><option>U1001</option><option>U2002</option></select></label>
-      <span class="muted" id="sys"></span>
-    </div>
-    <div id="log" aria-live="polite"></div>
-    <div id="presets" aria-label="示範問題"></div>
-    <form id="f">
-      <select id="s-mode" aria-label="用哪一種知識庫回答" title="用哪一種知識庫回答">
-        <option value="bm25">Markdown KB（heading 段落 + BM25）</option>
-        <option value="vector">Vector DB（pgvector embedding）</option>
-        <option value="hybrid" selected>Hybrid（兩邊合併 → RRF）</option>
-      </select>
-      <input id="q" name="q" autocomplete="off" placeholder="問問看：我還能免費取消嗎？" aria-label="輸入問題"><button class="btn" type="submit">送出</button>
-    </form>
-  </section>
+  <div class="hero">
+    <h1>訂單、退款、住宿問題，直接問客服</h1>
+    <div class="topics" id="topics" role="tablist" aria-label="問題分類"></div>
 
-  <section class="card" id="side">
-    <div class="panel"><h2>這一輪怎麼處理</h2><ol class="steps" id="trace"><li><span class="k">等待提問</span><span>從左邊的示範問題開始。</span></li></ol></div>
-    <div class="panel"><h2>退款狀態與稽核紀錄（Postgres）</h2>
-      <div class="flow" id="flow"><span>proposed</span><span>processing</span><span>done</span><span>needs_review</span></div>
-      <ul id="audit"><li class="muted">還沒有紀錄。</li></ul>
-    </div>
-    <div class="panel"><h2>設定（現場示範 failure modes）</h2>
-      <div class="set">
-        <label><input type="checkbox" id="s-wiki" checked> LLM Wiki 概念卡（關掉就只剩 RAG，看總覽題怎麼答）</label>
-        <label><input type="checkbox" id="s-alias" checked> 同義詞 alias（關掉看 FM1 keyword miss）</label>
-        <label><input type="checkbox" id="s-rewrite" checked> 多輪 query rewrite（關掉看「那間」找不到）</label>
-        <label><input type="checkbox" id="s-meta" checked> metadata filter：hotel_id</label>
-        <label>拒答門檻 <input type="range" id="s-th" min="0" max="0.8" step="0.05" value="0.25"> <b id="th-v">0.25</b></label>
-        <div class="act"><button class="btn ghost" id="reset" type="button">新的對話</button><button class="btn ghost" id="reset-db" type="button">重設訂單與退款</button></div>
+    <div class="desk">
+      <div id="presets" role="tabpanel" aria-label="示範問題"></div>
+      <div class="cols">
+        <section class="pane" id="chat" aria-label="對話">
+          <div class="pane-head">
+            <h2>線上客服</h2>
+            <button class="link" id="reset" type="button">開新對話</button>
+          </div>
+          <div id="log" aria-live="polite" tabindex="0" aria-label="對話內容"></div>
+          <form id="f">
+            <div class="field">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+              <input id="q" name="q" autocomplete="off" maxlength="2000" placeholder="輸入問題或訂單編號" aria-label="輸入問題">
+            </div>
+            <button class="btn" type="submit" id="send">送出</button>
+          </form>
+        </section>
+
+        <section class="pane" id="side" aria-label="客服後台">
+          <div class="tabs" id="tabs" role="tablist" aria-label="客服後台">
+            <button role="tab" type="button" id="t-trace" aria-controls="p-trace">處理過程</button>
+            <button role="tab" type="button" id="t-refund" aria-controls="p-refund">退款紀錄</button>
+            <button role="tab" type="button" id="t-set" aria-controls="p-set">檢索設定</button>
+            <button role="tab" type="button" id="t-kb" aria-controls="p-kb">知識庫</button>
+          </div>
+
+          <div class="panel" role="tabpanel" id="p-trace" aria-labelledby="t-trace">
+            <ol class="steps" id="trace"></ol>
+          </div>
+
+          <div class="panel" role="tabpanel" id="p-refund" aria-labelledby="t-refund" hidden>
+            <h3>最近一筆退款</h3>
+            <p class="muted" id="refund-now"></p>
+            <ol class="flow" id="flow">
+              <li data-st="proposed">待確認<small>proposed</small></li>
+              <li data-st="processing">處理中<small>processing</small></li>
+              <li data-st="done">已退款<small>done</small></li>
+            </ol>
+            <h3>稽核紀錄</h3>
+            <ul id="audit"></ul>
+          </div>
+
+          <div class="panel" role="tabpanel" id="p-set" aria-labelledby="t-set" hidden>
+            <p class="muted">關掉其中一項再問同一題，就能看到少了它會怎麼答錯。從下一個問題開始生效。</p>
+            <label class="row">檢索模式
+              <select id="s-mode"><option value="hybrid">Hybrid（BM25 + vector）</option><option value="bm25">只用 BM25</option><option value="vector">只用 vector</option></select></label>
+            <label class="row"><span>LLM Wiki 概念卡<small>關掉後，跨住宿的總覽題只剩 RAG</small></span><input type="checkbox" id="s-wiki" checked></label>
+            <label class="row"><span>同義詞 alias<small>關掉後看 FM1 keyword miss</small></span><input type="checkbox" id="s-alias" checked></label>
+            <label class="row"><span>多輪 query rewrite<small>關掉後，「那間」會找不到</small></span><input type="checkbox" id="s-rewrite" checked></label>
+            <label class="row"><span>Metadata filter<small>只搜尋對應 hotel_id 的段落</small></span><input type="checkbox" id="s-meta" checked></label>
+            <label class="row"><span>拒答門檻 <b id="th-v">0.25</b><small>信心低於這個值就不回答</small></span><input type="range" id="s-th" min="0" max="0.8" step="0.05" value="0.25"></label>
+            <div class="act"><button class="btn ghost" id="reset-db" type="button">重設訂單與退款</button></div>
+          </div>
+
+          <div class="panel" role="tabpanel" id="p-kb" aria-labelledby="t-kb" hidden>
+            <label class="row">檔案 <select id="kb-file"></select></label>
+            <textarea id="kb-text" aria-label="Markdown 內容" spellcheck="false"></textarea>
+            <div class="act"><button class="btn" id="kb-save" type="button">儲存並更新知識庫</button><span class="muted" id="kbinfo" role="status"></span></div>
+          </div>
+        </section>
       </div>
     </div>
-    <div class="panel"><h2>知識庫（ingestion）</h2>
-      <p class="muted" id="kbinfo"></p>
-      <div class="set">
-        <label>檔案 <select id="kb-file"></select></label>
-        <textarea id="kb-text" rows="8" aria-label="Markdown 內容"></textarea>
-        <div class="act"><button class="btn" id="kb-save" type="button">存檔 → 送進 ingestion</button></div>
-      </div>
-    </div>
-    <div class="panel"><h2>我的訂單（Booking Service）</h2><div class="scroll" style="padding:8px 16px 0"><table id="bk"></table></div></div>
+  </div>
+
+  <section class="trips" id="trips">
+    <div class="trips-head"><h2>我的訂單</h2><span class="muted" id="today"></span></div>
+    <div class="cards" id="bk"></div>
   </section>
 </main>
-<footer>LLM 只負責把檢索到的原文寫成回答；金額、日期、退款與否由 Policy Engine 決定，使用者按確認才會執行。沒有設定 API key 時用 mock LLM（抽取式），整條 pipeline 一樣跑。</footer>
-<script src="/static/app.js"></script>
+
+<footer>
+  <p>回答由 LLM 依知識庫原文撰寫。金額、日期與能否退款由 Policy Engine 決定，你按下確認後才會執行。</p>
+  <p id="sys"></p>
+</footer>
+<script src="/static/app.js?v=2"></script>
 </body>
 </html>

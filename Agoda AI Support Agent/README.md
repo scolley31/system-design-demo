@@ -6,6 +6,7 @@
 
 > **資料全部是虛構的**：4 間飯店、5 筆訂單、知識庫文章都是為讀書會寫的，沒有任何 Agoda 真實資料。
 
+架構圖見 [`ARCHITECTURE.md`](./ARCHITECTURE.md)（本地版與雲端版，Mermaid）。
 設計依據見 [`DESIGN.md`](./DESIGN.md)（三大架構決策、API、資料模型、檢索、退款安全、擴展、已知限制）。
 
 ## 技術棧
@@ -166,7 +167,7 @@ python scripts/smoke.py               # 端到端（compose）：WebSocket 串�
 ## 簡報
 
 ```bash
-npm i pptxgenjs && node build_ppt.js     # → Agoda_AI_Support_Agent.pptx（37 頁：Part A 設計（含 BM25 比對與 3 張時序圖）、Part B 原型與驗證、demo、AWS）
+npm i pptxgenjs && node build_ppt.js     # → Agoda_AI_Support_Agent.pptx（43 頁：Part A 設計（含 BM25 比對與 3 張時序圖）、Part B 原型與驗證、demo、AWS）
 ```
 
 可以直接上傳到 Google Drive 轉成 Google Slides。

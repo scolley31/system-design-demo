@@ -5,3 +5,8 @@ variable "public_subnet_cidrs" { type = list(string) }
 variable "private_subnet_cidrs" { type = list(string) }
 variable "single_nat_gateway" { type = bool }
 variable "region" { type = string }
+
+variable "bpa_exclude_public_subnets" {
+  type    = bool
+  default = false
+}
