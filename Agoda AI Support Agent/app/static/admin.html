@@ -14,15 +14,22 @@
 </div></header>
 <div class="adm">
   <aside>
-    <div class="box"><h2>Demo questions</h2><p class="muted">20 題評估集：核心、改寫、該拒答。點一下就對照。</p><div id="qs"></div></div>
+    <div class="box"><h2>Demo questions</h2><p class="muted">點一下就在右邊對照 Markdown KB / Vector DB / Hybrid。</p><div id="groups"></div>
+      <details style="margin-top:10px"><summary class="lab" style="cursor:pointer">評估集 20 題（核心、改寫、該拒答）</summary><div id="qs"></div></details></div>
     <div class="box"><h2>Indexed Docs</h2><p class="muted" id="docinfo">讀取中…</p><div id="docs"></div></div>
   </aside>
   <div class="main">
     <div class="box">
       <h2>Compare</h2>
-      <form class="qform" id="cf"><input id="cq" autocomplete="off" placeholder="When will I receive my money back?" aria-label="要對照的問題"><button class="btn" type="submit">Compare</button></form>
+      <form class="qform" id="cf"><input id="cq" autocomplete="off" placeholder="When will I receive my money back?" aria-label="要對照的問題"><label style="display:flex;align-items:center;gap:6px;font-size:14px"><input type="checkbox" id="calias" checked> 同義詞 alias</label><button class="btn" type="submit">Compare</button></form>
       <p class="muted" id="cinfo" style="margin-top:8px"></p>
       <div class="cols" id="cols"></div>
+    </div>
+    <div class="box">
+      <h2>Query rewrite：多輪對話</h2>
+      <p class="muted">同一個新對話依序問，看每一句被改寫成什麼、引用哪一段（關掉 Wiki，只看檢索）。</p>
+      <div id="rwbtn" class="act"></div>
+      <div class="scroll"><table class="recent" id="rw"></table></div>
     </div>
     <div class="box">
       <h2>最近的對話：retrieval details</h2>

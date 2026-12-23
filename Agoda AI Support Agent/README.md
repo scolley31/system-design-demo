@@ -89,7 +89,7 @@ ROLE=all uvicorn app.main:app --port 8090     # 全部角色一個 process → h
 - **退款狀態與稽核紀錄**：proposed → processing → done / needs_review，每一步寫進 `audit_log`。
 - **提問時選知識庫**：輸入框旁的下拉選單選 Markdown KB（heading 段落 + BM25）、Vector DB（pgvector embedding）或 Hybrid（RRF 合併）。
 - **設定**：Wiki、alias、rewrite、metadata filter、拒答門檻，現場示範每個 failure mode。
-- **後台 `/admin`**：Indexed Docs（每份文件切成哪些段落 / citation id）、20 題 demo questions（點一下就對照）、同一題在 Markdown KB / Vector DB / Hybrid 的 citation、信心與 retrieval details（top-5、分數、原文節錄、是否符合預期），以及最近 30 輪對話的檢索紀錄。
+- **後台 `/admin`**：Indexed Docs（每份文件切成哪些段落 / citation id）、demo 題庫（說法不同、精確詞、alias 三類，加上 20 題評估集；點一下就對照，可切 alias）、Query rewrite 多輪對話一鍵跑、同一題在 Markdown KB / Vector DB / Hybrid 的 citation、信心與 retrieval details（top-5、分數、原文節錄、是否符合預期），以及最近 30 輪對話的檢索紀錄。
 - **知識庫（ingestion）**：直接改一份 Markdown → 存檔 → 事件 → ingest worker 重建那份文件 → `kb:version` +1 → 下一題就用新內容回答。
 
 > 推薦玩法：問「退款需要幾天？」→ 在知識庫把 faq.md 的「5–7 個工作天」改成「3–5」→ 存檔 → 再問一次，答案跟著變（只重算改到的那一段 embedding）。→ 關掉 alias 問「When do I get my money back?」看 FM1 → 關掉 Wiki 問「哪些住宿可以帶寵物？」看只剩 RAG 時只引用到 1 間 → 問「幫我取消 BK1001 並退款」→ 連按兩次確認，只會退一次。
@@ -166,7 +166,7 @@ python scripts/smoke.py               # 端到端（compose）：WebSocket 串�
 ## 簡報
 
 ```bash
-npm i pptxgenjs && node build_ppt.js     # → Agoda_AI_Support_Agent.pptx（36 頁：Part A 設計（含 BM25 比對與 3 張時序圖）、Part B 原型與驗證、demo、AWS）
+npm i pptxgenjs && node build_ppt.js     # → Agoda_AI_Support_Agent.pptx（37 頁：Part A 設計（含 BM25 比對與 3 張時序圖）、Part B 原型與驗證、demo、AWS）
 ```
 
 可以直接上傳到 Google Drive 轉成 Google Slides。

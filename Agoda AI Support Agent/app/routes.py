@@ -138,26 +138,54 @@ def api_router() -> APIRouter:
 
     @rt.get("/api/admin/questions")
     async def admin_questions():
-        return {"cases": [{"query": q, "expected": e, "kind": k} for q, e, k in _cases()]}
+        from . import demo_questions as D
+        return {"cases": [{"query": q, "expected": e, "kind": k} for q, e, k in _cases()],
+                "groups": [{**g, "cases": [{"query": q, "expected": e} for q, e in g["cases"]]} for g in D.GROUPS],
+                "rewrite": [{"name": x["name"], "turns": [{"query": q, "expected": e} for q, e in x["turns"]]} for x in D.REWRITE]}
 
     @rt.post("/api/admin/compare")
     async def admin_compare(body: dict = Body(...)):
+        from . import demo_questions as D
         from .clients import retrieval_client as R
         query = str(body.get("query", "")).strip()[:500]
         if not query:
             raise AppError(400, "bad_request", "query required")
-        expected = next((e for q, e, _ in _cases() if q == query), None)
-        out = {"query": query, "expected": expected, "results": {}}
+        alias = bool(body.get("alias", True))
+        known = {q: e for q, e, _ in _cases()} | {q: e for g in D.GROUPS for q, e in g["cases"]}
+        expected = known.get(query)
+        out = {"query": query, "expected": expected, "alias": alias, "results": {}}
         for mode in ("bm25", "vector", "hybrid"):
-            r = await R.search(query=query, mode=mode, top_k=5)
+            r = await R.search(query=query, mode=mode, top_k=5, alias=alias)
             snip = {x["id"]: x["snippet"] for x in await R.sources([t["id"] for t in r["top"][:3]])}
             for t in r["top"]:
                 t["snippet"] = snip.get(t["id"], "")[:220]
             cite = r["top"][0]["id"] if r["passed"] and r["top"] else None
-            hit = None if expected is None else (cite is None if expected == "FALLBACK" else cite == expected)
+            hit = D.hit(cite, expected)
             r.pop("top_doc", None)
             out["results"][mode] = {**r, "citation": cite, "hit": hit}
         return jsonable_encoder(out)
+
+    @rt.post("/api/admin/rewrite")
+    async def admin_rewrite(body: dict = Body(...)):
+        """多輪 demo：同一個新 session 依序問，回傳每一句的改寫結果與檢索第一名。"""
+        from . import demo_questions as D
+        turns = [str(t)[:300] for t in (body.get("turns") or [])][:6]
+        if not turns:
+            raise AppError(400, "bad_request", "turns required")
+        exp = {q: e for x in D.REWRITE for q, e in x["turns"]}
+        mode = body.get("mode") if body.get("mode") in ("bm25", "vector", "hybrid") else None
+        sid = "admin-rw-" + uuid.uuid4().hex[:8]
+        rows = []
+        for q in turns:
+            res = await agent.handle(sid, "U1001", q, {"wiki": False, "mode": mode})
+            t = res["trace"]
+            ret = t.get("retrieval") or {}
+            top = (ret.get("top") or [{}])[0].get("id")
+            cite = top if ret.get("passed") else None
+            rows.append({"input": q, "rewritten": t.get("rewritten"), "changed": bool(t.get("rewrite_changed")),
+                         "top": top, "confidence": ret.get("confidence"), "citation": cite,
+                         "expected": exp.get(q), "hit": D.hit(cite, exp.get(q)), "reply": res["reply"][:160]})
+        return jsonable_encoder({"rows": rows})
 
     @rt.get("/api/admin/recent")
     async def admin_recent():

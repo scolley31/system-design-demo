@@ -704,6 +704,25 @@ function seq(s, actors, msgs, o = {}) {
   footnote(s, "沒有 alias 時，這題 BM25 是 0 分（沒有共同詞）；加上 alias 命中 faq.md#refund-timeline，信心 0.40。");
 }
 
+// ---------- 21c. Demo 題庫 ----------
+{
+  const s = content("PART B · WEEK 5 · DEMO", "Demo 題庫：哪些題目會讓兩條路分開",
+    "後台左邊的 demo questions 依這三類排好。第一類是說法跟知識庫不一樣的題目，知識庫裡沒有這些字，BM25 對不到，vector 靠語意還有機會找到，可以把 alias 勾掉讓差異更明顯。第二類是精確詞：四間飯店的段落長得很像，名稱對上的是 BM25，vector 容易拿到別間。第三類是 query rewrite：多輪對話裡出現「第一間」「那間」「那」時，Query Processor 會把上一題的住宿補進去再檢索。最後一組故意示範限制：「有早餐嗎？」沒有代名詞，規則式 rewrite 不會改寫，就會答到別間。vector 欄的結果依 embedding 模型而定，以現場後台跑出來的為準。");
+  panel(s, 0.45, 1.15, 2.94, 3.6, [
+    { head: "說法不同：vector 有機會", color: COL.green, items: ["可以帶毛小孩嗎？", "我不想住了，錢拿得回來嗎？", "付錢可以用什麼？", "住的日子可以往後挪嗎？", "早上有東西吃嗎？", "Can I bring my dog?"] },
+    { head: "技巧", color: COL.ink, items: ["勾掉 alias → BM25 直接 0 分"] },
+  ], { bs: 11, hs: 12.5 });
+  panel(s, 3.53, 1.15, 2.94, 3.6, [
+    { head: "精確詞：BM25 比較穩", color: COL.blue, items: ["海港高雄行館幾點可以入住？", "微光商旅可以帶狗嗎？", "山嵐花蓮山居有早餐嗎？", "不可退款方案取消會退錢嗎？", "限時優惠的房間可以改嗎？", "要怎麼開統編？"] },
+    { head: "看什麼", color: COL.ink, items: ["四間飯店段落很像，vector 容易拿到別間"] },
+  ], { bs: 11, hs: 12.5 });
+  panel(s, 6.61, 1.15, 2.94, 3.6, [
+    { head: "Query rewrite：多輪", color: COL.purple, items: ["台北有哪些飯店？→ 第一間的取消政策？→ 那可以帶寵物嗎？", "花蓮有住宿嗎？→ 那間有早餐嗎？"] },
+    { head: "限制（故意示範）", color: COL.red, items: ["海港高雄行館可以帶狗嗎？→ 那幾點可以入住？→ 有早餐嗎？", "最後一句沒有代名詞，不改寫 → 答到別間"] },
+  ], { bs: 11, hs: 12.5 });
+  footnote(s, "後台 /admin：左邊點題目即三欄對照；Query rewrite 區塊一鍵跑完整段多輪。vector 欄以現場 embedding 結果為準。");
+}
+
 // ---------- 22. B3 eval ----------
 {
   const s = content("PART B · WEEK 6", "答對了，是 retrieval 真的好，還是運氣好？", "Debug 與評估順序：先看 retrieval，再看 generation 是否忠於 context，最後看 citation 是否支持答案。Production 可用 RAGAS / DeepEval 自動化。");

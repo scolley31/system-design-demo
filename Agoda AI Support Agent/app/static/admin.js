@@ -18,9 +18,27 @@
       doc.sections.map((s) => `<li title="${esc(s.id)}">${esc((s.path || []).join(" > ") || s.title)}${s.hotel_id ? ` <span class="pill na">${esc(s.hotel_id)}</span>` : ""}</li>`).join("")}</ul></div>`).join("");
   }
 
+  const expTxt = (e) => e === "FALLBACK" ? "拒答" : Array.isArray(e) ? e.join(" 或 ") : String(e).startsWith("#") ? `任一間的 ${e}` : e;
+  let REWRITE = [];
+
   async function loadQuestions() {
     const d = await get("/api/admin/questions");
-    $("qs").innerHTML = d.cases.map((c, i) => `<button type="button" class="q" data-q="${esc(c.query)}">${i + 1}. ${esc(c.query)}<small>${esc(KIND[c.kind] || c.kind)} · 預期 ${esc(c.expected === "FALLBACK" ? "拒答" : c.expected)}</small></button>`).join("");
+    $("qs").innerHTML = d.cases.map((c, i) => `<button type="button" class="q" data-q="${esc(c.query)}">${i + 1}. ${esc(c.query)}<small>${esc(KIND[c.kind] || c.kind)} · 預期 ${esc(expTxt(c.expected))}</small></button>`).join("");
+    $("groups").innerHTML = (d.groups || []).map((g) => `<div style="margin-top:10px"><div class="lab">${esc(g.name)}</div><p class="muted" style="font-size:12px;margin:2px 0 0">${esc(g.hint)}</p>${
+      g.cases.map((c) => `<button type="button" class="q" data-q="${esc(c.query)}">${esc(c.query)}<small>預期 ${esc(expTxt(c.expected))}</small></button>`).join("")}</div>`).join("");
+    REWRITE = d.rewrite || [];
+    $("rwbtn").innerHTML = REWRITE.map((x, i) => `<button type="button" class="btn ghost" data-rw="${i}">${esc(x.name)}</button>`).join("");
+  }
+
+  async function runRewrite(i) {
+    const x = REWRITE[i];
+    if (!x) return;
+    $("rw").innerHTML = `<tr><td class="muted">依序問 ${esc(x.turns.length)} 句…</td></tr>`;
+    const d = await fetch("/api/admin/rewrite", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ turns: x.turns.map((t) => t.query) }) }).then((r) => r.json());
+    if (!d.rows) { $("rw").innerHTML = `<tr><td>${esc((d.error && d.error.message) || "失敗")}</td></tr>`; return; }
+    $("rw").innerHTML = "<tr><th>#</th><th>使用者說</th><th>改寫後送進檢索</th><th>第一名 / 信心</th><th>結果</th></tr>" + d.rows.map((r, n) =>
+      `<tr><td>${n + 1}</td><td>${esc(r.input)}</td><td>${r.changed ? `<b>${esc(r.rewritten)}</b>` : `<span class="muted">（沒改寫）</span>`}</td><td><code>${esc(r.top || "—")}</code> / ${esc(r.confidence ?? "—")}</td><td>${
+        r.hit === null ? "" : r.hit ? '<span class="pill ok">引用正確</span>' : `<span class="pill bad">應該是 ${esc(expTxt(r.expected))}</span>`}</td></tr>`).join("");
   }
 
   function col(mode, title, sub, r, expected) {
@@ -43,9 +61,9 @@
     if (!q) return;
     $("cq").value = q;
     $("cinfo").textContent = "檢索中…";
-    const d = await fetch("/api/admin/compare", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ query: q }) }).then((r) => r.json());
+    const d = await fetch("/api/admin/compare", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ query: q, alias: $("calias").checked }) }).then((r) => r.json());
     if (!d.results) { $("cinfo").textContent = (d.error && d.error.message) || "失敗"; return; }
-    $("cinfo").textContent = d.expected ? `預期：${d.expected === "FALLBACK" ? "拒答（知識庫沒有答案）" : d.expected}` : "自由提問：沒有預期答案，看三邊各自引用什麼。";
+    $("cinfo").textContent = (d.expected ? `預期：${d.expected === "FALLBACK" ? "拒答（知識庫沒有答案）" : expTxt(d.expected)}` : "自由提問：沒有預期答案，看三邊各自引用什麼。") + `　alias ${d.alias ? "開" : "關"}`;
     $("cols").innerHTML = COLS.map(([m, t, s]) => col(m, t, s, d.results[m], d.expected)).join("");
   }
 
@@ -60,7 +78,11 @@
     }).join("") : '<tr><td colspan="7" class="muted">還沒有對話。先到客服對話問幾題。</td></tr>');
   }
 
-  $("qs").addEventListener("click", (e) => { const b = e.target.closest(".q"); if (b) compare(b.dataset.q); });
+  const pick = (e) => { const b = e.target.closest(".q"); if (b) { compare(b.dataset.q); window.scrollTo({ top: 0, behavior: "smooth" }); } };
+  $("qs").addEventListener("click", pick);
+  $("groups").addEventListener("click", pick);
+  $("rwbtn").addEventListener("click", (e) => { const b = e.target.closest("[data-rw]"); if (b) runRewrite(+b.dataset.rw); });
+  $("calias").addEventListener("change", () => compare($("cq").value));
   $("cf").addEventListener("submit", (e) => { e.preventDefault(); compare($("cq").value); });
   $("rr").addEventListener("click", loadRecent);
   loadDocs(); loadQuestions(); loadRecent();

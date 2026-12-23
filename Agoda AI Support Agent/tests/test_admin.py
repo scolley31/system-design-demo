@@ -40,3 +40,21 @@ async def test_admin_recent_records_the_chosen_mode():
         rows = (await c.get("/api/admin/recent")).json()
     assert rows[0]["input"] == "退款需要幾天？" and rows[0]["mode"] == "bm25"
     assert rows[0]["retrieval"]["top"][0]["id"] == "faq.md#refund-timeline"
+
+
+async def test_admin_demo_groups_and_rewrite_sequence():
+    async with client() as c:
+        d = (await c.get("/api/admin/questions")).json()
+        assert len(d["groups"]) >= 3 and len(d["rewrite"]) >= 3
+        r = (await c.post("/api/admin/compare", json={"query": "When do I get my money back?", "alias": False})).json()
+        assert r["results"]["bm25"]["citation"] is None and r["results"]["bm25"]["hit"] is False   # FM1：沒有 alias 時 BM25 對不到
+        rw = (await c.post("/api/admin/rewrite", json={"turns": ["台北有哪些飯店？", "第一間的取消政策是什麼？", "那可以帶寵物嗎？"]})).json()["rows"]
+    assert rw[1]["changed"] and "晨曦台北旅店" in rw[1]["rewritten"] and rw[1]["hit"] is True
+    assert rw[2]["top"] == "hotel_H001.md#pets"
+
+
+def test_demo_hit_accepts_section_kind_and_lists():
+    from app.demo_questions import hit
+    assert hit("hotel_H003.md#pets", "#pets") and not hit("hotel_H003.md#breakfast", "#pets")
+    assert hit("faq.md#refund-timeline", ["faq.md#how-to-cancel", "faq.md#refund-timeline"])
+    assert hit(None, "FALLBACK") and hit(None, "#pets") is False and hit("x", None) is None
