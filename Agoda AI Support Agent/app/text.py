@@ -62,6 +62,7 @@ def is_injection(q: str) -> bool:
 
 FACT = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}|[\d,]+(?:\.\d+)?")
 UNIT = re.compile(r"\s*([\u3400-\u9fff]{1,2})")
+CLASSIFIERS = set("個")
 
 
 def grounding(answer: str, context: str, strict: bool = False) -> dict:
@@ -85,6 +86,11 @@ def grounding(answer: str, context: str, strict: bool = False) -> dict:
             continue
         if strict:
             u = UNIT.match(answer, m.end())
-            if u and (num + u.group(1)) not in ctx_tight:
-                missing.append(f + u.group(1))
+            if u:
+                # 只比對「單位」本身：「3天取消」比對「3天」，不要把後面的動詞也算進去；
+                # 量詞「個」後面才多看一個字（「2 個工作天」要找到「2個工」）
+                unit = u.group(1)
+                unit = unit[:2] if unit[0] in CLASSIFIERS else unit[:1]
+                if (num + unit) not in ctx_tight:
+                    missing.append(f + unit)
     return {"checked": checked, "missing": missing, "pass": not missing}

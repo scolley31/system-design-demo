@@ -75,3 +75,10 @@ def test_parse_markdown_sections_and_metadata():
 def test_parse_wiki_card():
     c = parse_wiki("---\nid: wiki:x\ntitle: T\nkeywords: a b\nevidence:\n  - f.md#a\n  - f.md#b\n---\n\n摘要。\n")
     assert c["evidence"] == ["f.md#a", "f.md#b"] and c["summary"] == "摘要。"
+
+
+def test_grounding_strict_compares_only_the_unit_not_the_next_word():
+    # 「入住前3天取消」只需要原文有「3 天」；不能因為後面接「取消」、原文是「3 天（含）」就判失敗
+    ctx = "晨曦台北旅店的可免費取消方案，入住前 3 天（含）以前取消可全額退款。"
+    assert grounding("如果是在入住前3天取消，就可以全額退款。", ctx, strict=True)["pass"]
+    assert not grounding("入住前 5 天取消可全額退款", ctx, strict=True)["pass"]

@@ -166,7 +166,7 @@ python scripts/smoke.py               # 端到端（compose）：WebSocket 串�
 ## 簡報
 
 ```bash
-npm i pptxgenjs && node build_ppt.js     # → Agoda_AI_Support_Agent.pptx（33 頁：Part A 設計（含 BM25 比對與 3 張時序圖）、Part B 原型與驗證、demo、AWS）
+npm i pptxgenjs && node build_ppt.js     # → Agoda_AI_Support_Agent.pptx（36 頁：Part A 設計（含 BM25 比對與 3 張時序圖）、Part B 原型與驗證、demo、AWS）
 ```
 
 可以直接上傳到 Google Drive 轉成 Google Slides。

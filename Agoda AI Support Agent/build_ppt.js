@@ -641,6 +641,69 @@ function seq(s, actors, msgs, o = {}) {
   ], { bs: 10.5 });
 }
 
+// ---------- 21a. Retrieval Strategy Map ----------
+{
+  const s = content("PART B · WEEK 5", "Retrieval Strategy Map：先看文件，再看問法",
+    "選檢索方式不是選套件，先問三件事。第一，文件本身有沒有人維護的結構：FAQ、政策條款本來就有清楚的 Markdown heading，切成段落用 BM25 就是很強的 baseline，而且好 debug：看得到 tokens、heading、分數。第二，使用者怎麼問：精確詞多（飯店名、訂單號、方案名）BM25 很強；改寫、同義詞、多語系多，vector 更有彈性，但 debug 只看得到 chunk、距離和 metadata。第三，維運成本：不只看準度，也看建 index 的成本、延遲和 debug 成本。Agoda 客服兩種情況都有，所以 demo 用 hybrid：兩邊各排一次，用 RRF 依名次合併。");
+  const Q = [0.45, 2.15, 2.2, 0.9];
+  lightBox(s, Q[0], Q[1], Q[2], Q[3], COL.navy, "文件有清楚的", "Markdown heading 嗎？", { ts: 12, ss: 12 });
+  const rows = [
+    [1.2, "有 heading，規模小到中", COL.blue, "Markdown KB", "Section index\n+ BM25", "Debug：tokens\nheading、score"],
+    [2.4, "兩種文件、兩種問法都有", COL.purple, "Hybrid（demo）", "BM25 + vector\n→ RRF 合併", "Debug：兩邊的\n名次與分數"],
+    [3.6, "沒有 heading，語意查詢多", COL.green, "Vector RAG", "Chunk + embedding\n+ pgvector / FAISS", "Debug：chunks\ncosine、metadata"],
+  ];
+  rows.forEach(([y, lab, col, a, b, c]) => {
+    line(s, Q[0] + Q[2], Q[1] + Q[3] / 2, 3.55, y + 0.33, COL.slate, true);
+    box(s, 3.6, y, 1.75, 0.66, col, a, lab, { ts: 12, ss: 9 });
+    line(s, 5.35, y + 0.33, 5.6, y + 0.33);
+    lightBox(s, 5.6, y, 1.85, 0.66, col, b, null, { ts: 10.5 });
+    line(s, 7.45, y + 0.33, 7.7, y + 0.33);
+    lightBox(s, 7.7, y, 1.85, 0.66, col, c, null, { ts: 10.5 });
+  });
+  const cards = [["Corpus Shape", "先問文件是否已經有 heading、FAQ、policy 這種人維護的結構。"],
+    ["Query Pattern", "精確詞查詢多，BM25 很強；改寫和語意查詢多，vector 更有彈性。"],
+    ["Ops Cost", "不要只看準度，也要看 index 成本、latency、debug 成本。"]];
+  cards.forEach((t, i) => lightBox(s, 0.45 + i * 3.08, 4.45, 2.94, 0.78, COL.blue, t[0], t[1], { align: "left", valign: "top", ts: 12, ss: 10, fill: COL.panel }));
+}
+
+// ---------- 21a2. Design Decision：Retrieval Unit ----------
+{
+  const s = content("PART B · WEEK 5", "Design Decision：Retrieval Unit",
+    "Retrieval unit 決定 citation 的粒度和 context 的噪音。File 最簡單，但整份文件進 context 太大、citation 也粗，只適合很小的 docs 或快速 prototype。Section 依 Markdown heading 切，citation 清楚、debug 直覺，適合 FAQ、policy、runbook 這種有人維護結構的文件。Chunk 依長度切，適合 vector search 和長文本、語意查詢，但要處理 overlap 和 metadata。課程的版本是 Markdown KB 用 section、Vector RAG 用 chunk，這個差異會直接影響 evaluation，因為兩邊連引用的單位都不一樣。我們的 demo 刻意讓兩條路都用同一批 30 個 section，只換排序方式，所以後台對照時看到的差異只來自 BM25 和 embedding 本身。");
+  const cards = [
+    [COL.red, "File", ["簡單，但 context 容易太大，citation 粗。", "適合很小的 docs 或快速 prototype。"]],
+    [COL.blue, "Section", ["適合 Markdown docs，citation 清楚，debug 直覺。", "適合 FAQ、policy、runbook。"]],
+    [COL.green, "Chunk", ["適合 vector search，但要處理 overlap 和 metadata。", "適合長文本、語意查詢。"]],
+  ];
+  cards.forEach(([c, h, items], i) => panel(s, 0.45 + i * 3.08, 1.2, 2.94, 2.6, [{ head: h, color: c, items }], { fill: COL.panel, hs: 18, bs: 14 }));
+  bandNote(s, 4.0, "課程：Markdown KB 用 section、Vector RAG 用 chunk，這個差異會直接影響 evaluation", COL.navy, 0.5);
+  bandNote(s, 4.6, "我們的 demo：兩條路都用同一批 30 個 section，只換排序方式 → 後台看到的差異只來自 BM25 vs embedding", COL.blue, 0.5);
+}
+
+// ---------- 21b. Demo：同一題跑兩條路（後台 Compare）----------
+{
+  const s = content("PART B · WEEK 5 · DEMO", "Demo：同一題跑兩條路",
+    "現場打開 /admin 後台。左邊點一題，右邊三欄同時跑：Markdown KB（heading 段落 + BM25）、Vector DB（pgvector embedding）、Hybrid。先問大家 warmup：這題用哪條路比較容易 debug？答案通常是 Markdown KB，因為看得到是哪幾個詞命中、各自的 idf 和分數；vector 只給一個 cosine，相近卻答錯時很難說明原因。接著看 citation 之外的東西：top-5 的名次、分數和原文節錄，以及信心有沒有過門檻。英文問法沒有 alias 時 BM25 是 0 分，這時 vector 反而接得住，這就是 hybrid 的理由。");
+  lightBox(s, 0.45, 1.15, 4.45, 1.3, COL.blue, "Markdown KB",
+    "docs/*.md → heading 段落（30 段）\n段落 → BM25 ranking（CJK bigram）\ntop 段落 → 原文進 prompt", { align: "left", valign: "top", ts: 14, ss: 11.5 });
+  lightBox(s, 5.1, 1.15, 4.45, 1.3, COL.green, "Vector DB",
+    "docs/*.md → 同一批段落\n段落 → bge-small-zh embedding + pgvector HNSW\ntop chunks → 進 prompt", { align: "left", valign: "top", ts: 14, ss: 11.5 });
+  s.addShape(pres.shapes.RECTANGLE, { x: 0.45, y: 2.68, w: 0.06, h: 0.85, fill: { color: COL.navy }, line: { color: COL.navy } });
+  s.addShape(pres.shapes.RECTANGLE, { x: 0.51, y: 2.68, w: 9.04, h: 0.85, fill: { color: COL.panel }, line: { color: COL.panel } });
+  s.addText([{ text: "Warmup", options: { bold: true, fontSize: 14, color: COL.ink, breakLine: true } },
+    { text: "如果 query 是「When do I get my money back?」，你覺得哪條路比較容易 debug？", options: { fontSize: 12.5, color: COL.ink } }],
+    { x: 0.7, y: 2.68, w: 8.8, h: 0.85, fontFace: FONT, valign: "middle", margin: 0, isTextBox: true });
+  const st = [["Run", "後台 /admin 點一題：Markdown KB、Vector DB、Hybrid 三欄同時跑。"],
+    ["Inspect", "看 citation 之外，也看 top-5 名次、分數、原文節錄，信心有沒有過門檻。"],
+    ["Compare", "哪一條路比較容易說明為什麼命中？BM25 看得到命中的詞，vector 只有 cosine。"]];
+  st.forEach((t, i) => {
+    const x = 0.45 + i * 3.17;
+    lightBox(s, x, 3.8, 2.8, 1.2, COL.blue, t[0], t[1], { align: "left", valign: "top", ts: 13, ss: 11, fill: COL.white });
+    if (i < 2) line(s, x + 2.8, 4.4, x + 3.17, 4.4);
+  });
+  footnote(s, "沒有 alias 時，這題 BM25 是 0 分（沒有共同詞）；加上 alias 命中 faq.md#refund-timeline，信心 0.40。");
+}
+
 // ---------- 22. B3 eval ----------
 {
   const s = content("PART B · WEEK 6", "答對了，是 retrieval 真的好，還是運氣好？", "Debug 與評估順序：先看 retrieval，再看 generation 是否忠於 context，最後看 citation 是否支持答案。Production 可用 RAGAS / DeepEval 自動化。");
